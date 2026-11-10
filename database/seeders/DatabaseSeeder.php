@@ -17,9 +17,10 @@ class DatabaseSeeder extends Seeder
     {
         // User::factory(10)->create();
 
+        // Local demo admin. The factory sets the password to "password".
         User::factory()->create([
-            'name' => 'Test User',
-            'email' => 'test@example.com',
+            'name' => 'Evan Arden Goenawan',
+            'email' => 'admin@mini-hris.test',
         ]);
     }
 }
