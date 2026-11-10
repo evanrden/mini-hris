@@ -15,7 +15,7 @@ class AttendanceSeeder extends Seeder
      */
     public function run(): void
     {
-        $employees = Employee::where('is_active', true)->get();
+        $employees = Employee::all();
         $today = now()->startOfDay();
 
         // Laravel 13 dates are immutable: addDay() returns a new date, so assign it back.
@@ -25,7 +25,8 @@ class AttendanceSeeder extends Seeder
             }
 
             foreach ($employees as $employee) {
-                if (fake()->boolean(8)) {   // about 8% absent on any day
+                // Only days the person was actually employed (joined, not yet left).
+                if (! $employee->isEmployedOn($day) || fake()->boolean(8)) {   // about 8% absent on any day
                     continue;
                 }
 

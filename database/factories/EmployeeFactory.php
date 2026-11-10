@@ -33,7 +33,18 @@ class EmployeeFactory extends Factory
             'join_date' => $this->faker->dateTimeBetween('-8 years', '-1 month'),
             'base_salary' => $salary,
             'ptkp_status' => $this->faker->randomElement(Employee::PTKP),
-            'is_active' => $this->faker->boolean(92),
+            'is_active' => true,
+            'end_date' => null,
         ];
+    }
+
+    /** An employee who has already left: inactive, with a last working day in the past. */
+    public function left(?string $endDate = null): static
+    {
+        return $this->state(fn () => [
+            'is_active' => false,
+            'end_date' => $endDate ?? now()->subMonths(2)->toDateString(),
+            'join_date' => now()->subYears(3)->toDateString(),
+        ]);
     }
 }

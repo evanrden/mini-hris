@@ -2,13 +2,15 @@
 
 use App\Models\Department;
 use Flux\Flux;
+use Illuminate\Database\QueryException;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
 use Livewire\Component;
 
 new #[Title('Departments')] class extends Component {
-    public ?int $editingId = null;
+    #[Locked] public ?int $editingId = null;
     public string $code = '';
     public string $name = '';
 
@@ -38,10 +40,13 @@ new #[Title('Departments')] class extends Component {
     public function save(): void
     {
         $this->code = strtoupper(trim($this->code));
+        $this->name = trim($this->name);
 
         $validated = $this->validate([
             'code' => ['required', 'alpha_num', 'max:10', Rule::unique('departments')->ignore($this->editingId)],
-            'name' => ['required', 'string', 'max:255'],
+            'name' => ['required', 'string', 'max:255', 'not_regex:/^[=+\-@]/'],
+        ], [
+            'name.not_regex' => 'The name cannot start with = + - or @.',
         ]);
 
         Department::updateOrCreate(['id' => $this->editingId], $validated);
@@ -62,7 +67,15 @@ new #[Title('Departments')] class extends Component {
             return;
         }
 
-        $d->delete();
+        // The database also refuses (foreign key), in case someone was added in the meantime.
+        try {
+            $d->delete();
+        } catch (QueryException) {
+            Flux::toast(variant: 'danger', text: "{$d->name} still has employees.");
+
+            return;
+        }
+
         Flux::toast(variant: 'success', text: 'Department deleted.');
     }
 }; ?>
@@ -81,10 +94,10 @@ new #[Title('Departments')] class extends Component {
             <flux:table.column>Code</flux:table.column>
             <flux:table.column>Name</flux:table.column>
             <flux:table.column align="end">Employees</flux:table.column>
-            <flux:table.column></flux:table.column>
+            <flux:table.column><span class="sr-only">Actions</span></flux:table.column>
         </flux:table.columns>
         <flux:table.rows>
-            @foreach ($this->departments as $d)
+            @forelse ($this->departments as $d)
                 <flux:table.row :key="$d->id">
                     <flux:table.cell class="font-mono text-xs">{{ $d->code }}</flux:table.cell>
                     <flux:table.cell class="font-medium">{{ $d->name }}</flux:table.cell>
@@ -96,7 +109,11 @@ new #[Title('Departments')] class extends Component {
                         <flux:button size="sm" variant="ghost" icon="trash" wire:click="delete({{ $d->id }})" wire:confirm="Delete {{ $d->name }}?" aria-label="Delete {{ $d->name }}" />
                     </flux:table.cell>
                 </flux:table.row>
-            @endforeach
+            @empty
+                <flux:table.row>
+                    <flux:table.cell colspan="4" class="py-10 text-center text-zinc-500">No departments yet. Add the first one with "Add department".</flux:table.cell>
+                </flux:table.row>
+            @endforelse
         </flux:table.rows>
     </flux:table>
 

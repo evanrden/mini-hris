@@ -3,9 +3,11 @@
 use App\Models\Attendance;
 use App\Models\Employee;
 use App\Services\AttendanceSpreadsheet;
+use Carbon\CarbonImmutable;
 use Flux\Flux;
-use Illuminate\Support\Carbon;
+use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -17,65 +19,59 @@ new #[Title('Attendance')] class extends Component {
     #[Url] public string $date = '';
     public string $employee_id = '';
 
-    /** The uploaded Excel/CSV file, and the result of the last import. */
+    /** Import: the uploaded file, the preview of what it will do, and the result after saving. */
     public $file = null;
-    public ?array $importResult = null;
+    public bool $skipExisting = false;
+    #[Locked] public ?array $preview = null;
+    #[Locked] public ?array $importResult = null;
 
     public function mount(): void
     {
-        $this->date = $this->date ?: today()->toDateString();
+        $this->date = $this->normaliseDate($this->date);
     }
 
-    public function openImport(): void
+    /** The date comes from the URL, so it can be anything. Fall back to today if it's not a real past date. */
+    public function updatedDate(): void
     {
-        $this->reset(['file', 'importResult']);
-        $this->resetValidation();
-        Flux::modal('import-attendance')->show();
+        $this->date = $this->normaliseDate($this->date);
     }
 
-    public function import(AttendanceSpreadsheet $sheet): void
+    private function normaliseDate(?string $value): string
     {
-        $this->validate([
-            'file' => ['required', 'file', 'max:5120', 'mimes:xlsx,csv,txt'],
-        ], [
-            'file.mimes' => 'Upload an Excel (.xlsx) or CSV file.',
-        ]);
+        try {
+            $d = CarbonImmutable::createFromFormat('!Y-m-d', (string) $value);
+        } catch (\Throwable) {
+            $d = null;
+        }
 
-        $this->importResult = $sheet->import(
-            $this->file->getRealPath(),
-            $this->file->getClientOriginalExtension(),
-        );
+        return ($d && $d->format('Y-m-d') === $value && ! $d->isFuture() ? $d : today())->toDateString();
+    }
 
-        $saved = $this->importResult['created'] + $this->importResult['updated'];
-        $errors = count($this->importResult['errors']);
-
-        Flux::toast(
-            variant: $errors ? 'warning' : 'success',
-            text: "{$saved} rows imported".($errors ? ", {$errors} rows skipped." : '.'),
-        );
-
-        $this->reset('file');
-        unset($this->attendances, $this->stats);   // refresh the list below
+    #[Computed]
+    public function day(): CarbonImmutable
+    {
+        return CarbonImmutable::parse($this->date);
     }
 
     /** Clock in/out only makes sense for today. Past days are view-only. */
     #[Computed]
     public function isToday(): bool
     {
-        return Carbon::parse($this->date)->isToday();
+        return $this->day->isToday();
     }
 
+    /** People who can clock in today: active, already joined, not past their last day. */
     #[Computed]
     public function employees()
     {
-        return Employee::where('is_active', true)->orderBy('name')->get(['id', 'name', 'employee_number']);
+        return Employee::employedOn(today())->orderBy('name')->get(['id', 'name', 'employee_number']);
     }
 
     #[Computed]
     public function attendances()
     {
         return Attendance::with('employee.department')
-            ->whereDate('date', $this->date)
+            ->where('date', $this->date)      // plain Y-m-d, so the date index is used
             ->orderBy('clock_in')
             ->get();
     }
@@ -85,45 +81,71 @@ new #[Title('Attendance')] class extends Component {
     {
         $rows = $this->attendances;
 
+        // Absent = people who were employed that day and have no attendance row.
+        // New joiners and people who already left are not counted as absent.
+        $absent = Employee::employedOn($this->day)
+            ->whereDoesntHave('attendances', fn ($q) => $q->where('date', $this->date))
+            ->count();
+
         return [
             'present' => $rows->count(),
             'late' => $rows->filter->isLate()->count(),
             'working' => $rows->whereNull('clock_out')->count(),
-            'absent' => max(0, $this->employees->count() - $rows->count()),
+            'absent' => $absent,
         ];
+    }
+
+    private function chosenEmployee(): ?Employee
+    {
+        $this->validate(
+            ['employee_id' => ['required', Rule::exists('employees', 'id')->where('is_active', true)]],
+            ['employee_id.required' => 'Choose an employee first.', 'employee_id.exists' => 'This employee is not active.'],
+        );
+
+        $employee = Employee::find($this->employee_id);
+
+        if (! $employee->isEmployedOn(today())) {
+            $this->addError('employee_id', 'This employee is not employed today (check the join date and last working day).');
+
+            return null;
+        }
+
+        return $employee;
     }
 
     public function clockIn(): void
     {
-        $this->validate(['employee_id' => ['required', 'exists:employees,id']], ['employee_id.required' => 'Choose an employee first.']);
+        if (! $employee = $this->chosenEmployee()) {
+            return;
+        }
 
-        $existing = Attendance::where('employee_id', $this->employee_id)->whereDate('date', today())->first();
+        // createOrFirst: if two clicks or two tabs clock in at the same moment, the unique
+        // (employee_id, date) index wins and we get the existing row instead of an error.
+        $row = Attendance::createOrFirst(
+            ['employee_id' => $employee->id, 'date' => today()->toDateString()],
+            ['clock_in' => now()],
+        );
 
-        if ($existing) {
-            Flux::toast(variant: 'warning', text: 'Already clocked in at '.$existing->clock_in->format('H:i').'.');
+        if (! $row->wasRecentlyCreated) {
+            Flux::toast(variant: 'warning', text: 'Already clocked in at '.$row->clock_in->format('H:i').'.');
 
             return;
         }
 
-        $row = Attendance::create([
-            'employee_id' => $this->employee_id,
-            'date' => today()->toDateString(),
-            'clock_in' => now(),
-        ]);
-
-        $name = $row->employee->name;
         Flux::toast(variant: 'success', text: $row->isLate()
-            ? "{$name} clocked in at {$row->clock_in->format('H:i')}, {$row->minutesLate()} min late."
-            : "{$name} clocked in at {$row->clock_in->format('H:i')}.");
+            ? "{$employee->name} clocked in at {$row->clock_in->format('H:i')}, {$row->minutesLate()} min late."
+            : "{$employee->name} clocked in at {$row->clock_in->format('H:i')}.");
 
         $this->reset('employee_id');
     }
 
     public function clockOut(): void
     {
-        $this->validate(['employee_id' => ['required', 'exists:employees,id']], ['employee_id.required' => 'Choose an employee first.']);
+        if (! $employee = $this->chosenEmployee()) {
+            return;
+        }
 
-        $row = Attendance::where('employee_id', $this->employee_id)->whereDate('date', today())->first();
+        $row = Attendance::where('employee_id', $employee->id)->where('date', today()->toDateString())->first();
 
         if (! $row) {
             Flux::toast(variant: 'warning', text: 'This employee has not clocked in today.');
@@ -131,16 +153,74 @@ new #[Title('Attendance')] class extends Component {
             return;
         }
 
-        if ($row->clock_out) {
-            Flux::toast(variant: 'warning', text: 'Already clocked out at '.$row->clock_out->format('H:i').'.');
+        // Only set clock_out if it is still empty, so a double click can't move it.
+        $updated = Attendance::whereKey($row->id)->whereNull('clock_out')->update(['clock_out' => now()]);
+
+        if (! $updated) {
+            Flux::toast(variant: 'warning', text: 'Already clocked out at '.$row->fresh()->clock_out->format('H:i').'.');
 
             return;
         }
 
-        $row->update(['clock_out' => now()]);
-        Flux::toast(variant: 'success', text: "{$row->employee->name} clocked out. {$row->hoursWorked()} hours today.");
-
+        Flux::toast(variant: 'success', text: "{$employee->name} clocked out. {$row->fresh()->hoursWorked()} hours today.");
         $this->reset('employee_id');
+    }
+
+    public function openImport(): void
+    {
+        $this->reset(['file', 'preview', 'importResult', 'skipExisting']);
+        $this->resetValidation();
+        Flux::modal('import-attendance')->show();
+    }
+
+    /** Step 1: check the uploaded file and show what would happen. Nothing is saved yet. */
+    public function analyzeImport(AttendanceSpreadsheet $sheet): void
+    {
+        $this->validate(
+            ['file' => ['required', 'file', 'max:5120', 'mimes:xlsx,csv,txt']],
+            ['file.mimes' => 'Upload an Excel (.xlsx) or CSV file.'],
+        );
+
+        $analysis = $sheet->analyze($this->file->getRealPath());
+
+        $this->importResult = null;
+        $this->preview = [
+            'name' => $this->file->getClientOriginalName(),
+            'new' => $analysis['new'],
+            'replace' => $analysis['replace'],
+            'errors' => $analysis['errors'],
+            'sample' => array_slice($analysis['rows'], 0, 5),
+        ];
+    }
+
+    /** Step 2: save. The file is checked again on the server, so the preview can't be tampered with. */
+    public function confirmImport(AttendanceSpreadsheet $sheet): void
+    {
+        if (! $this->file || ! $this->preview) {
+            return;
+        }
+
+        $analysis = $sheet->analyze($this->file->getRealPath());
+        $result = $sheet->commit($analysis['rows'], $this->skipExisting);
+
+        $this->importResult = $result + ['errors' => count($analysis['errors'])];
+        $this->preview = null;
+
+        $this->file->delete();   // attendance files are personal data; don't leave them in livewire-tmp
+        $this->reset('file');
+
+        Flux::toast(
+            variant: 'success',
+            text: ($result['created'] + $result['updated']).' rows saved'.($result['skipped'] ? ", {$result['skipped']} existing rows kept." : '.'),
+        );
+
+        unset($this->attendances, $this->stats);   // refresh the list below
+    }
+
+    public function cancelImport(): void
+    {
+        $this->file?->delete();
+        $this->reset(['file', 'preview']);
     }
 }; ?>
 
@@ -149,8 +229,11 @@ new #[Title('Attendance')] class extends Component {
         <div>
             <flux:heading size="xl" level="1">Attendance</flux:heading>
             <flux:text class="mt-1">
-                {{ \Illuminate\Support\Carbon::parse($date)->translatedFormat('l, d F Y') }}
+                {{ $this->day->translatedFormat('l, d F Y') }}
                 &middot; office hours {{ config('hris.work_start') }}&ndash;{{ config('hris.work_end') }}
+                @if (config('hris.late_tolerance_minutes'))
+                    &middot; {{ config('hris.late_tolerance_minutes') }} min late tolerance
+                @endif
             </flux:text>
         </div>
         <div class="flex flex-wrap items-center gap-2">
@@ -161,14 +244,18 @@ new #[Title('Attendance')] class extends Component {
                 <flux:button icon="arrow-down-tray" icon:trailing="chevron-down">Export</flux:button>
                 <flux:menu>
                     <flux:menu.item icon="calendar" :href="route('attendance.export', ['from' => $date, 'to' => $date])">This day</flux:menu.item>
-                    <flux:menu.item icon="calendar-days" :href="route('attendance.export', ['from' => \Illuminate\Support\Carbon::parse($date)->startOfMonth()->toDateString(), 'to' => \Illuminate\Support\Carbon::parse($date)->endOfMonth()->min(today())->toDateString()])">This month</flux:menu.item>
+                    <flux:menu.item icon="calendar-days" :href="route('attendance.export', ['from' => $this->day->startOfMonth()->toDateString(), 'to' => $this->day->endOfMonth()->min(today())->toDateString()])">This month</flux:menu.item>
                 </flux:menu>
             </flux:dropdown>
             <flux:button icon="arrow-up-tray" wire:click="openImport">Import</flux:button>
         </div>
     </div>
 
-    <div class="grid grid-cols-2 gap-3 md:grid-cols-4">
+    @if (session('export_error'))
+        <flux:callout variant="danger" icon="exclamation-triangle" :heading="'Export failed: '.session('export_error')" />
+    @endif
+
+    <div class="grid grid-cols-2 gap-3 md:grid-cols-4" wire:loading.class="opacity-50" wire:target="date">
         @foreach ([
             ['Present', $this->stats['present'], 'text-zinc-800 dark:text-white'],
             ['Late', $this->stats['late'], 'text-red-600 dark:text-red-400'],
@@ -199,84 +286,108 @@ new #[Title('Attendance')] class extends Component {
         </div>
     @endif
 
-    <flux:table>
-        <flux:table.columns>
-            <flux:table.column>Employee</flux:table.column>
-            <flux:table.column>Department</flux:table.column>
-            <flux:table.column>Clock in</flux:table.column>
-            <flux:table.column>Clock out</flux:table.column>
-            <flux:table.column align="end">Hours</flux:table.column>
-            <flux:table.column>Status</flux:table.column>
-        </flux:table.columns>
-        <flux:table.rows>
-            @forelse ($this->attendances as $a)
-                <flux:table.row :key="$a->id">
-                    <flux:table.cell>
-                        <div class="font-medium text-zinc-800 dark:text-white">{{ $a->employee->name }}</div>
-                        <div class="font-mono text-xs text-zinc-500">{{ $a->employee->employee_number }}</div>
-                    </flux:table.cell>
-                    <flux:table.cell>{{ $a->employee->department->name }}</flux:table.cell>
-                    <flux:table.cell class="tabular-nums {{ $a->isLate() ? 'font-medium text-red-600 dark:text-red-400' : '' }}">{{ $a->clock_in->format('H:i') }}</flux:table.cell>
-                    <flux:table.cell class="tabular-nums">{{ $a->clock_out?->format('H:i') ?? '–' }}</flux:table.cell>
-                    <flux:table.cell align="end" class="tabular-nums">{{ $a->hoursWorked() ?? '–' }}</flux:table.cell>
-                    <flux:table.cell>
-                        @if ($a->isLate())
-                            <flux:badge size="sm" color="red" inset="top bottom">Late {{ $a->minutesLate() }} min</flux:badge>
-                        @else
-                            <flux:badge size="sm" color="green" inset="top bottom">On time</flux:badge>
-                        @endif
-                        @if (! $a->clock_out)
-                            <flux:badge size="sm" color="blue" inset="top bottom">{{ $this->isToday ? 'Working' : 'No clock out' }}</flux:badge>
-                        @endif
-                    </flux:table.cell>
-                </flux:table.row>
-            @empty
-                <flux:table.row>
-                    <flux:table.cell colspan="6" class="py-10 text-center text-zinc-500">Nobody has clocked in on this day.</flux:table.cell>
-                </flux:table.row>
-            @endforelse
-        </flux:table.rows>
-    </flux:table>
+    <div wire:loading.class="opacity-50" wire:target="date">
+        <flux:table>
+            <flux:table.columns>
+                <flux:table.column>Employee</flux:table.column>
+                <flux:table.column class="hidden md:table-cell">Department</flux:table.column>
+                <flux:table.column>Clock in</flux:table.column>
+                <flux:table.column>Clock out</flux:table.column>
+                <flux:table.column align="end" class="hidden sm:table-cell">Hours</flux:table.column>
+                <flux:table.column>Status</flux:table.column>
+            </flux:table.columns>
+            <flux:table.rows>
+                @forelse ($this->attendances as $a)
+                    <flux:table.row :key="$a->id">
+                        <flux:table.cell>
+                            <div class="font-medium text-zinc-800 dark:text-white">{{ $a->employee->name }}</div>
+                            <div class="font-mono text-xs text-zinc-500">{{ $a->employee->employee_number }}</div>
+                        </flux:table.cell>
+                        <flux:table.cell class="hidden md:table-cell">{{ $a->employee->department->name }}</flux:table.cell>
+                        <flux:table.cell class="tabular-nums {{ $a->isLate() ? 'font-medium text-red-600 dark:text-red-400' : '' }}">{{ $a->clock_in->format('H:i') }}</flux:table.cell>
+                        <flux:table.cell class="tabular-nums">{{ $a->clock_out?->format('H:i') ?? '–' }}</flux:table.cell>
+                        <flux:table.cell align="end" class="hidden tabular-nums sm:table-cell">{{ $a->hoursWorked() ?? '–' }}</flux:table.cell>
+                        <flux:table.cell>
+                            @if ($a->isLate())
+                                <flux:badge size="sm" color="red" inset="top bottom">Late {{ $a->minutesLate() }} min</flux:badge>
+                            @else
+                                <flux:badge size="sm" color="green" inset="top bottom">On time</flux:badge>
+                            @endif
+                            @if (! $a->clock_out)
+                                <flux:badge size="sm" color="blue" inset="top bottom">{{ $this->isToday ? 'Working' : 'No clock out' }}</flux:badge>
+                            @endif
+                        </flux:table.cell>
+                    </flux:table.row>
+                @empty
+                    <flux:table.row>
+                        <flux:table.cell colspan="6" class="py-10 text-center text-zinc-500">Nobody has clocked in on this day.</flux:table.cell>
+                    </flux:table.row>
+                @endforelse
+            </flux:table.rows>
+        </flux:table>
+    </div>
 
-    {{-- Import from Excel/CSV, e.g. a fingerprint machine export --}}
-    <flux:modal name="import-attendance" class="w-full max-w-xl">
+    {{-- Import from Excel/CSV, e.g. a fingerprint machine export. Two steps: check, then save. --}}
+    <flux:modal name="import-attendance" class="w-full max-w-xl" wire:close="cancelImport">
         <div class="space-y-5">
             <div>
                 <flux:heading size="lg">Import attendance</flux:heading>
                 <flux:text class="mt-2">
                     Upload an Excel or CSV file, for example the export from a fingerprint machine.
                     Required columns: <strong>Employee number</strong>, <strong>Date</strong>, <strong>Clock in</strong>.
-                    Clock out is optional. A row for an employee and date that already exists is overwritten.
+                    Clock out is optional. You'll see a preview before anything is saved.
                 </flux:text>
                 <flux:link :href="route('attendance.template')" class="mt-2 inline-block text-sm">Download the template (.xlsx)</flux:link>
             </div>
 
-            <form wire:submit="import" class="space-y-4">
-                <flux:input type="file" wire:model="file" accept=".xlsx,.csv" label="File" />
-                <div wire:loading wire:target="file" class="text-sm text-zinc-500">Uploading&hellip;</div>
+            @if (! $preview)
+                <form wire:submit="analyzeImport" class="space-y-4">
+                    <flux:input type="file" wire:model="file" accept=".xlsx,.csv" label="File" />
+                    <div wire:loading wire:target="file" class="text-sm text-zinc-500">Uploading&hellip;</div>
 
-                <div class="flex justify-end gap-2">
-                    <flux:modal.close>
-                        <flux:button variant="ghost">Close</flux:button>
-                    </flux:modal.close>
-                    <flux:button type="submit" variant="primary" wire:loading.attr="disabled" wire:target="file,import">Import</flux:button>
+                    <div class="flex justify-end gap-2">
+                        <flux:modal.close>
+                            <flux:button variant="ghost">Close</flux:button>
+                        </flux:modal.close>
+                        <flux:button type="submit" variant="primary" wire:loading.attr="disabled" wire:target="file,analyzeImport">Check file</flux:button>
+                    </div>
+                </form>
+            @else
+                <div class="space-y-4">
+                    <div class="rounded-lg border border-zinc-200 p-4 text-sm dark:border-zinc-700">
+                        <div class="font-medium">{{ $preview['name'] }}</div>
+                        <div class="mt-2 grid grid-cols-3 gap-2 text-center">
+                            <div><div class="text-xl font-semibold tabular-nums text-green-600 dark:text-green-400">{{ $preview['new'] }}</div><div class="text-xs text-zinc-500">new</div></div>
+                            <div><div class="text-xl font-semibold tabular-nums text-amber-600 dark:text-amber-400">{{ $preview['replace'] }}</div><div class="text-xs text-zinc-500">already exist</div></div>
+                            <div><div class="text-xl font-semibold tabular-nums {{ count($preview['errors']) ? 'text-red-600 dark:text-red-400' : '' }}">{{ count($preview['errors']) }}</div><div class="text-xs text-zinc-500">with errors (skipped)</div></div>
+                        </div>
+
+                        @if (count($preview['errors']))
+                            <ul class="mt-4 max-h-48 space-y-1 overflow-y-auto">
+                                @foreach ($preview['errors'] as $err)
+                                    <li><span class="font-mono text-xs text-zinc-500">Row {{ $err['row'] }}</span> &middot; {{ $err['message'] }}</li>
+                                @endforeach
+                            </ul>
+                        @endif
+                    </div>
+
+                    @if ($preview['replace'])
+                        <flux:checkbox wire:model="skipExisting" label="Keep existing records (don't replace the {{ $preview['replace'] }} that already exist)" />
+                    @endif
+
+                    <div class="flex justify-end gap-2">
+                        <flux:button variant="ghost" wire:click="cancelImport">Choose another file</flux:button>
+                        <flux:button variant="primary" wire:click="confirmImport" :disabled="($preview['new'] + $preview['replace']) === 0">
+                            Save {{ $preview['new'] + $preview['replace'] }} rows
+                        </flux:button>
+                    </div>
                 </div>
-            </form>
+            @endif
 
             @if ($importResult)
-                <div class="rounded-lg border border-zinc-200 p-4 text-sm dark:border-zinc-700">
-                    <div class="font-medium">
-                        {{ $importResult['created'] }} new, {{ $importResult['updated'] }} updated,
-                        <span class="{{ count($importResult['errors']) ? 'text-red-600 dark:text-red-400' : '' }}">{{ count($importResult['errors']) }} skipped</span>
-                    </div>
-                    @if (count($importResult['errors']))
-                        <ul class="mt-3 max-h-56 space-y-1 overflow-y-auto">
-                            @foreach ($importResult['errors'] as $err)
-                                <li><span class="font-mono text-xs text-zinc-500">Row {{ $err['row'] }}</span> &middot; {{ $err['message'] }}</li>
-                            @endforeach
-                        </ul>
-                    @endif
-                </div>
+                <flux:callout variant="success" icon="check-circle">
+                    {{ $importResult['created'] }} new, {{ $importResult['updated'] }} replaced{{ $importResult['skipped'] ? ', '.$importResult['skipped'].' kept as they were' : '' }}{{ $importResult['errors'] ? ', '.$importResult['errors'].' rows with errors skipped' : '' }}.
+                </flux:callout>
             @endif
         </div>
     </flux:modal>

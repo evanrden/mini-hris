@@ -2,20 +2,22 @@
 
 namespace App\Models;
 
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Database\Factories\AttendanceFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Date;
 
 /**
  * @property int $id
  * @property int $employee_id
- * @property Carbon $date
- * @property Carbon $clock_in
- * @property Carbon|null $clock_out
+ * @property CarbonImmutable $date
+ * @property CarbonImmutable $clock_in
+ * @property CarbonImmutable|null $clock_out
  */
 #[Fillable(['employee_id', 'date', 'clock_in', 'clock_out'])]
 class Attendance extends Model
@@ -33,13 +35,15 @@ class Attendance extends Model
 
     /**
      * Always store the work date as plain Y-m-d, so the unique (employee_id, date) rule
-     * and date lookups match no matter how the date was passed in.
+     * and `where('date', ...)` lookups (which can use the index) always match.
+     *
+     * @return Attribute<CarbonImmutable|null, mixed>
      */
     protected function date(): Attribute
     {
         return Attribute::make(
-            get: fn (?string $value) => $value ? Carbon::parse($value) : null,
-            set: fn ($value) => Carbon::parse($value)->toDateString(),
+            get: fn (?string $value) => $value ? Date::parse($value)->startOfDay() : null,
+            set: fn ($value) => Date::parse($value)->toDateString(),
         );
     }
 
@@ -49,20 +53,29 @@ class Attendance extends Model
         return $this->belongsTo(Employee::class);
     }
 
-    /** Late = clocked in after the office start time on that day (08:00 by default). */
-    public function isLate(): bool
+    /** Office start time on this attendance's day, e.g. 2026-11-10 08:00. */
+    public function workStart(): CarbonInterface
     {
-        $start = $this->date->copy()->setTimeFromTimeString(config('hris.work_start'));
-
-        return $this->clock_in->greaterThan($start);
+        return $this->date->setTimeFromTimeString(config('hris.work_start'));
     }
 
-    /** Minutes late, 0 when on time. */
+    /**
+     * Late = clocked in after start time + tolerance. Compared per minute, so 08:00:30
+     * still counts as 08:00 (fingerprint machines and payroll work in whole minutes).
+     */
+    public function isLate(): bool
+    {
+        $deadline = $this->workStart()->addMinutes((int) config('hris.late_tolerance_minutes'));
+
+        return $this->clock_in->startOfMinute()->greaterThan($deadline);
+    }
+
+    /** Minutes late counted from the start time (not from the tolerance), 0 when on time. */
     public function minutesLate(): int
     {
-        $start = $this->date->copy()->setTimeFromTimeString(config('hris.work_start'));
-
-        return $this->isLate() ? (int) $start->diffInMinutes($this->clock_in) : 0;
+        return $this->isLate()
+            ? (int) $this->workStart()->diffInMinutes($this->clock_in->startOfMinute())
+            : 0;
     }
 
     /** Hours worked, rounded to 1 decimal. Null if the employee hasn't clocked out yet. */
