@@ -2,20 +2,60 @@
 
 use App\Models\Attendance;
 use App\Models\Employee;
+use App\Services\AttendanceSpreadsheet;
 use Flux\Flux;
 use Illuminate\Support\Carbon;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
 use Livewire\Component;
+use Livewire\WithFileUploads;
 
 new #[Title('Attendance')] class extends Component {
+    use WithFileUploads;
+
     #[Url] public string $date = '';
     public string $employee_id = '';
+
+    /** The uploaded Excel/CSV file, and the result of the last import. */
+    public $file = null;
+    public ?array $importResult = null;
 
     public function mount(): void
     {
         $this->date = $this->date ?: today()->toDateString();
+    }
+
+    public function openImport(): void
+    {
+        $this->reset(['file', 'importResult']);
+        $this->resetValidation();
+        Flux::modal('import-attendance')->show();
+    }
+
+    public function import(AttendanceSpreadsheet $sheet): void
+    {
+        $this->validate([
+            'file' => ['required', 'file', 'max:5120', 'mimes:xlsx,csv,txt'],
+        ], [
+            'file.mimes' => 'Upload an Excel (.xlsx) or CSV file.',
+        ]);
+
+        $this->importResult = $sheet->import(
+            $this->file->getRealPath(),
+            $this->file->getClientOriginalExtension(),
+        );
+
+        $saved = $this->importResult['created'] + $this->importResult['updated'];
+        $errors = count($this->importResult['errors']);
+
+        Flux::toast(
+            variant: $errors ? 'warning' : 'success',
+            text: "{$saved} rows imported".($errors ? ", {$errors} rows skipped." : '.'),
+        );
+
+        $this->reset('file');
+        unset($this->attendances, $this->stats);   // refresh the list below
     }
 
     /** Clock in/out only makes sense for today. Past days are view-only. */
@@ -113,8 +153,18 @@ new #[Title('Attendance')] class extends Component {
                 &middot; office hours {{ config('hris.work_start') }}&ndash;{{ config('hris.work_end') }}
             </flux:text>
         </div>
-        <div class="w-48">
-            <flux:input wire:model.live="date" type="date" :max="today()->toDateString()" aria-label="Date" />
+        <div class="flex flex-wrap items-center gap-2">
+            <div class="w-44">
+                <flux:input wire:model.live="date" type="date" :max="today()->toDateString()" aria-label="Date" />
+            </div>
+            <flux:dropdown>
+                <flux:button icon="arrow-down-tray" icon:trailing="chevron-down">Export</flux:button>
+                <flux:menu>
+                    <flux:menu.item icon="calendar" :href="route('attendance.export', ['from' => $date, 'to' => $date])">This day</flux:menu.item>
+                    <flux:menu.item icon="calendar-days" :href="route('attendance.export', ['from' => \Illuminate\Support\Carbon::parse($date)->startOfMonth()->toDateString(), 'to' => \Illuminate\Support\Carbon::parse($date)->endOfMonth()->min(today())->toDateString()])">This month</flux:menu.item>
+                </flux:menu>
+            </flux:dropdown>
+            <flux:button icon="arrow-up-tray" wire:click="openImport">Import</flux:button>
         </div>
     </div>
 
@@ -187,4 +237,47 @@ new #[Title('Attendance')] class extends Component {
             @endforelse
         </flux:table.rows>
     </flux:table>
+
+    {{-- Import from Excel/CSV, e.g. a fingerprint machine export --}}
+    <flux:modal name="import-attendance" class="w-full max-w-xl">
+        <div class="space-y-5">
+            <div>
+                <flux:heading size="lg">Import attendance</flux:heading>
+                <flux:text class="mt-2">
+                    Upload an Excel or CSV file, for example the export from a fingerprint machine.
+                    Required columns: <strong>Employee number</strong>, <strong>Date</strong>, <strong>Clock in</strong>.
+                    Clock out is optional. A row for an employee and date that already exists is overwritten.
+                </flux:text>
+                <flux:link :href="route('attendance.template')" class="mt-2 inline-block text-sm">Download the template (.xlsx)</flux:link>
+            </div>
+
+            <form wire:submit="import" class="space-y-4">
+                <flux:input type="file" wire:model="file" accept=".xlsx,.csv" label="File" />
+                <div wire:loading wire:target="file" class="text-sm text-zinc-500">Uploading&hellip;</div>
+
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close>
+                        <flux:button variant="ghost">Close</flux:button>
+                    </flux:modal.close>
+                    <flux:button type="submit" variant="primary" wire:loading.attr="disabled" wire:target="file,import">Import</flux:button>
+                </div>
+            </form>
+
+            @if ($importResult)
+                <div class="rounded-lg border border-zinc-200 p-4 text-sm dark:border-zinc-700">
+                    <div class="font-medium">
+                        {{ $importResult['created'] }} new, {{ $importResult['updated'] }} updated,
+                        <span class="{{ count($importResult['errors']) ? 'text-red-600 dark:text-red-400' : '' }}">{{ count($importResult['errors']) }} skipped</span>
+                    </div>
+                    @if (count($importResult['errors']))
+                        <ul class="mt-3 max-h-56 space-y-1 overflow-y-auto">
+                            @foreach ($importResult['errors'] as $err)
+                                <li><span class="font-mono text-xs text-zinc-500">Row {{ $err['row'] }}</span> &middot; {{ $err['message'] }}</li>
+                            @endforeach
+                        </ul>
+                    @endif
+                </div>
+            @endif
+        </div>
+    </flux:modal>
 </section>
