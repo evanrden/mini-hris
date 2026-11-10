@@ -1,0 +1,116 @@
+<?php
+
+use App\Models\Department;
+use Flux\Flux;
+use Illuminate\Validation\Rule;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Title;
+use Livewire\Component;
+
+new #[Title('Departments')] class extends Component {
+    public ?int $editingId = null;
+    public string $code = '';
+    public string $name = '';
+
+    #[Computed]
+    public function departments()
+    {
+        return Department::withCount('employees')->orderBy('name')->get();
+    }
+
+    public function create(): void
+    {
+        $this->reset(['editingId', 'code', 'name']);
+        $this->resetValidation();
+        Flux::modal('department-form')->show();
+    }
+
+    public function edit(int $id): void
+    {
+        $d = Department::findOrFail($id);
+        $this->editingId = $d->id;
+        $this->code = $d->code;
+        $this->name = $d->name;
+        $this->resetValidation();
+        Flux::modal('department-form')->show();
+    }
+
+    public function save(): void
+    {
+        $this->code = strtoupper(trim($this->code));
+
+        $validated = $this->validate([
+            'code' => ['required', 'alpha_num', 'max:10', Rule::unique('departments')->ignore($this->editingId)],
+            'name' => ['required', 'string', 'max:255'],
+        ]);
+
+        Department::updateOrCreate(['id' => $this->editingId], $validated);
+
+        Flux::modal('department-form')->close();
+        Flux::toast(variant: 'success', text: $this->editingId ? 'Department updated.' : 'Department added.');
+        $this->reset(['editingId', 'code', 'name']);
+    }
+
+    public function delete(int $id): void
+    {
+        $d = Department::withCount('employees')->findOrFail($id);
+
+        // A department with people in it can't be deleted; move the employees first.
+        if ($d->employees_count > 0) {
+            Flux::toast(variant: 'danger', text: "{$d->name} still has {$d->employees_count} employees.");
+
+            return;
+        }
+
+        $d->delete();
+        Flux::toast(variant: 'success', text: 'Department deleted.');
+    }
+}; ?>
+
+<section class="w-full space-y-6">
+    <div class="flex flex-wrap items-end justify-between gap-4">
+        <div>
+            <flux:heading size="xl" level="1">Departments</flux:heading>
+            <flux:text class="mt-1">{{ $this->departments->count() }} departments</flux:text>
+        </div>
+        <flux:button variant="primary" icon="plus" wire:click="create">Add department</flux:button>
+    </div>
+
+    <flux:table>
+        <flux:table.columns>
+            <flux:table.column>Code</flux:table.column>
+            <flux:table.column>Name</flux:table.column>
+            <flux:table.column align="end">Employees</flux:table.column>
+            <flux:table.column></flux:table.column>
+        </flux:table.columns>
+        <flux:table.rows>
+            @foreach ($this->departments as $d)
+                <flux:table.row :key="$d->id">
+                    <flux:table.cell class="font-mono text-xs">{{ $d->code }}</flux:table.cell>
+                    <flux:table.cell class="font-medium">{{ $d->name }}</flux:table.cell>
+                    <flux:table.cell align="end" class="tabular-nums">
+                        <flux:link :href="route('employees.index', ['department' => $d->id])" wire:navigate>{{ $d->employees_count }}</flux:link>
+                    </flux:table.cell>
+                    <flux:table.cell align="end">
+                        <flux:button size="sm" variant="ghost" icon="pencil-square" wire:click="edit({{ $d->id }})" aria-label="Edit {{ $d->name }}" />
+                        <flux:button size="sm" variant="ghost" icon="trash" wire:click="delete({{ $d->id }})" wire:confirm="Delete {{ $d->name }}?" aria-label="Delete {{ $d->name }}" />
+                    </flux:table.cell>
+                </flux:table.row>
+            @endforeach
+        </flux:table.rows>
+    </flux:table>
+
+    <flux:modal name="department-form" class="w-full max-w-md">
+        <form wire:submit="save" class="space-y-6">
+            <flux:heading size="lg">{{ $editingId ? 'Edit department' : 'Add department' }}</flux:heading>
+            <flux:input wire:model="code" label="Code" placeholder="HR" />
+            <flux:input wire:model="name" label="Name" placeholder="Human Resources" />
+            <div class="flex justify-end gap-2">
+                <flux:modal.close>
+                    <flux:button variant="ghost">Cancel</flux:button>
+                </flux:modal.close>
+                <flux:button type="submit" variant="primary">Save</flux:button>
+            </div>
+        </form>
+    </flux:modal>
+</section>

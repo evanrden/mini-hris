@@ -22,5 +22,10 @@ class DatabaseSeeder extends Seeder
             'name' => 'Evan Arden Goenawan',
             'email' => 'admin@mini-hris.test',
         ]);
+
+        $this->call([
+            DepartmentSeeder::class,
+            EmployeeSeeder::class,
+        ]);
     }
 }
