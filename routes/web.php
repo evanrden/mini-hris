@@ -13,6 +13,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::livewire('attendance', 'pages::attendance.index')->name('attendance.index');
     Route::get('attendance/export', [AttendanceExportController::class, 'export'])->middleware('throttle:20,1')->name('attendance.export');
     Route::get('attendance/template', [AttendanceExportController::class, 'template'])->middleware('throttle:20,1')->name('attendance.template');
+    Route::get('attendance/sample-scans', [AttendanceExportController::class, 'sampleScans'])->middleware('throttle:20,1')->name('attendance.sample-scans');
 });
 
 require __DIR__.'/settings.php';

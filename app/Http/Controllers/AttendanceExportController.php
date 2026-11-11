@@ -56,4 +56,10 @@ class AttendanceExportController extends Controller
     {
         return response()->download($sheet->template(), 'attendance-import-template.xlsx')->deleteFileAfterSend();
     }
+
+    /** A sample fingerprint machine log (attlog.dat format) to try the scan import with. */
+    public function sampleScans(AttendanceSpreadsheet $sheet): BinaryFileResponse
+    {
+        return response()->download($sheet->sampleScanLog(), 'attlog-sample.txt', ['Content-Type' => 'text/plain; charset=UTF-8'])->deleteFileAfterSend();
+    }
 }

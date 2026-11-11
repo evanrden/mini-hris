@@ -201,7 +201,7 @@ class AttendanceImportExportTest extends TestCase
 
         $result = $this->sheet()->import($file);
 
-        $this->assertSame(['created' => 1, 'updated' => 1, 'skipped' => 0, 'errors' => []], $result);
+        $this->assertSame(['created' => 1, 'updated' => 1, 'skipped' => 0, 'scans' => 0, 'errors' => []], $result);
         $rowA = Attendance::where('employee_id', $a->id)->first();
         $this->assertSame('2026-11-09 07:45', $rowA->clock_in->format('Y-m-d H:i'));
         $this->assertSame('2026-11-09 17:05', $rowA->clock_out->format('Y-m-d H:i'));

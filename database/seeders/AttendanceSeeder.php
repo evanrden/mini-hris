@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\Attendance;
+use App\Models\AttendancePunch;
 use App\Models\Employee;
 use Illuminate\Database\Seeder;
 
@@ -12,6 +13,8 @@ class AttendanceSeeder extends Seeder
      * Fake attendance for active employees over the last 3 weeks (Mon to Fri).
      * Most people arrive between 07:30 and 08:15, so a few are late each day.
      * Today only gets clock-ins, so the "not clocked out yet" state is visible.
+     * Days before today come "from the fingerprint machine": they get raw scans, sometimes with
+     * a double tap, and the first and last scan are the clock in and clock out.
      */
     public function run(): void
     {
@@ -30,20 +33,38 @@ class AttendanceSeeder extends Seeder
                     continue;
                 }
 
-                $in = $day->copy()->setTime(7, 30)->addMinutes(fake()->numberBetween(0, 45));
+                $in = $day->copy()->setTime(7, 30)->addMinutes(fake()->numberBetween(0, 45))->addSeconds(fake()->numberBetween(0, 59));
                 $out = $day->isSameDay($today)
                     ? null
-                    : $day->copy()->setTime(17, 0)->addMinutes(fake()->numberBetween(0, 90));
+                    : $day->copy()->setTime(17, 0)->addMinutes(fake()->numberBetween(0, 90))->addSeconds(fake()->numberBetween(0, 59));
 
                 // Today: only people whose clock-in time has already passed.
                 if ($day->isSameDay($today) && $in->gt(now())) {
                     continue;
                 }
 
-                Attendance::updateOrCreate(
+                $attendance = Attendance::updateOrCreate(
                     ['employee_id' => $employee->id, 'date' => $day->toDateString()],
                     ['clock_in' => $in, 'clock_out' => $out],
                 );
+
+                if ($out) {
+                    $scans = [[$in, true], [$out, true]];
+                    if (fake()->boolean(25)) {
+                        $scans[] = [$in->addSeconds(fake()->numberBetween(1, 4)), false];   // double tap
+                    }
+                    foreach ($scans as [$at, $used]) {
+                        AttendancePunch::create([
+                            'employee_id' => $employee->id,
+                            'attendance_id' => $attendance->id,
+                            'work_date' => $day->toDateString(),
+                            'punched_at' => $at,
+                            'state' => $at === $out ? 1 : 0,
+                            'source' => 'machine',
+                            'is_used' => $used,
+                        ]);
+                    }
+                }
             }
         }
     }

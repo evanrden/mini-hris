@@ -73,7 +73,7 @@ new #[Title('Attendance')] class extends Component {
     #[Computed]
     public function attendances()
     {
-        return Attendance::with('employee.department')
+        return Attendance::with(['employee.department', 'punches:id,attendance_id,punched_at,is_used'])
             ->where('date', $this->date)      // plain Y-m-d, so the date index is used
             ->orderBy('clock_in')
             ->get();
@@ -169,8 +169,10 @@ new #[Title('Attendance')] class extends Component {
     {
         try {
             $this->validate(
-                ['file' => ['required', 'file', 'max:5120', 'mimes:xlsx,csv,txt']],
-                ['file.mimes' => 'Upload an Excel (.xlsx) or CSV file.'],
+                // Only the name is checked here; AttendanceSpreadsheet checks the real content
+                // (a renamed photo or PDF is still rejected there).
+                ['file' => ['required', 'file', 'max:5120', 'extensions:xlsx,csv,txt,dat']],
+                ['file.extensions' => 'Upload an Excel (.xlsx), CSV or fingerprint log (.txt, .dat) file.'],
             );
         } catch (ValidationException $e) {
             // A rejected upload is still personal data sitting on disk: remove it.
@@ -192,7 +194,12 @@ new #[Title('Attendance')] class extends Component {
             'errors' => $analysis['errors'],
             'from' => $analysis['from'],
             'to' => $analysis['to'],
-            'sample' => array_slice($analysis['rows'], 0, 5),
+            'layout' => $analysis['layout'],
+            'scans' => $analysis['scans'],
+            'known_scans' => $analysis['known_scans'],
+            'unused_scans' => $analysis['unused_scans'],
+            // Only what the preview shows; the raw scans stay out of the page state.
+            'sample' => array_map(fn (array $r) => array_diff_key($r, ['punches' => true]), array_slice($analysis['rows'], 0, 5)),
         ];
     }
 
@@ -344,6 +351,11 @@ new #[Title('Attendance')] class extends Component {
                             @if (! $a->clock_out)
                                 <flux:badge size="sm" color="blue" inset="top bottom">{{ $this->isToday ? 'Working' : 'No clock out' }}</flux:badge>
                             @endif
+                            @if ($a->punches->isNotEmpty())
+                                <flux:tooltip :content="'Scans: '.$a->punches->map(fn ($p) => $p->punched_at->format('H:i:s').($p->is_used ? '' : ' (not used)'))->join(', ')">
+                                    <flux:badge size="sm" color="zinc" inset="top bottom" icon="finger-print">{{ $a->punches->count() }} {{ $a->punches->count() === 1 ? 'scan' : 'scans' }}</flux:badge>
+                                </flux:tooltip>
+                            @endif
                         </flux:table.cell>
                     </flux:table.row>
                 @empty
@@ -361,16 +373,20 @@ new #[Title('Attendance')] class extends Component {
             <div>
                 <flux:heading size="lg">Import attendance</flux:heading>
                 <flux:text class="mt-2">
-                    Upload an Excel or CSV file, for example the export from a fingerprint machine.
-                    Required columns: <strong>Employee number</strong>, <strong>Date</strong>, <strong>Clock in</strong>.
-                    Clock out is optional. You'll see a preview before anything is saved.
+                    Two kinds of file work, and you'll see a preview before anything is saved:
                 </flux:text>
-                <flux:link :href="route('attendance.template')" class="mt-2 inline-block text-sm">Download the template (.xlsx)</flux:link>
+                <ul class="mt-2 list-disc space-y-1 pl-5 text-sm text-zinc-600 dark:text-zinc-300">
+                    <li><strong>One row per day</strong>: Employee number, Date, Clock in, Clock out (optional).
+                        <flux:link :href="route('attendance.template')">Template (.xlsx)</flux:link></li>
+                    <li><strong>A fingerprint machine log</strong>, one row per scan (ZKTeco attlog.dat, BioTime, Fingerspot).
+                        The first scan of the day is the clock in and the last one the clock out.
+                        <flux:link :href="route('attendance.sample-scans')">Sample log (.txt)</flux:link></li>
+                </ul>
             </div>
 
             @if (! $preview)
                 <form wire:submit="analyzeImport" class="space-y-4">
-                    <flux:input type="file" wire:model="file" accept=".xlsx,.csv" label="File" />
+                    <flux:input type="file" wire:model="file" accept=".xlsx,.csv,.txt,.dat" label="File" />
                     <div wire:loading wire:target="file" class="text-sm text-zinc-500">Uploading&hellip;</div>
 
                     <div class="flex justify-end gap-2">
@@ -384,6 +400,17 @@ new #[Title('Attendance')] class extends Component {
                 <div class="space-y-4">
                     <div class="rounded-lg border border-zinc-200 p-4 text-sm dark:border-zinc-700">
                         <div class="font-medium">{{ $preview['name'] }}</div>
+                        @if ($preview['layout'] === 'scans')
+                            <flux:text class="mt-1 text-xs">
+                                Fingerprint log: {{ $preview['scans'] }} {{ $preview['scans'] === 1 ? 'scan' : 'scans' }} become {{ $preview['new'] + $preview['replace'] }} attendance {{ ($preview['new'] + $preview['replace']) === 1 ? 'day' : 'days' }}.
+                                @if ($preview['unused_scans'])
+                                    {{ $preview['unused_scans'] }} extra {{ $preview['unused_scans'] === 1 ? 'scan' : 'scans' }} (double taps, breaks) are kept as raw data.
+                                @endif
+                                @if ($preview['known_scans'])
+                                    {{ $preview['known_scans'] }} {{ $preview['known_scans'] === 1 ? 'scan was' : 'scans were' }} already imported.
+                                @endif
+                            </flux:text>
+                        @endif
                         <div class="mt-2 grid grid-cols-3 gap-2 text-center">
                             <div><div class="text-xl font-semibold tabular-nums text-green-600 dark:text-green-400">{{ $preview['new'] }}</div><div class="text-xs text-zinc-500">new</div></div>
                             <div><div class="text-xl font-semibold tabular-nums text-amber-600 dark:text-amber-400">{{ $preview['replace'] }}</div><div class="text-xs text-zinc-500">already exist</div></div>
@@ -419,8 +446,8 @@ new #[Title('Attendance')] class extends Component {
                                             <td class="py-1 text-zinc-500">{{ $r['row'] }}</td>
                                             <td class="font-mono">{{ $r['employee_number'] }}</td>
                                             <td>{{ \Carbon\CarbonImmutable::parse($r['date'])->translatedFormat('D, d M Y') }}</td>
-                                            <td>{{ $r['clock_in'] }}</td>
-                                            <td>{{ $r['clock_out'] ?? '–' }}</td>
+                                            <td>{{ substr($r['clock_in'], 0, 5) }}</td>
+                                            <td>{{ $r['clock_out'] ? substr($r['clock_out'], 0, 5) : '–' }}</td>
                                         </tr>
                                     @endforeach
                                 </tbody>
@@ -443,7 +470,7 @@ new #[Title('Attendance')] class extends Component {
 
             @if ($importResult)
                 <flux:callout variant="success" icon="check-circle">
-                    {{ $importResult['created'] }} new, {{ $importResult['updated'] }} replaced{{ $importResult['skipped'] ? ', '.$importResult['skipped'].' kept as they were' : '' }}{{ $importResult['errors'] ? ', '.$importResult['errors'].' rows with errors skipped' : '' }}.
+                    {{ $importResult['created'] }} new, {{ $importResult['updated'] }} replaced{{ $importResult['skipped'] ? ', '.$importResult['skipped'].' kept as they were' : '' }}{{ $importResult['errors'] ? ', '.$importResult['errors'].' rows with errors skipped' : '' }}.{{ $importResult['scans'] ? ' '.$importResult['scans'].' new scans saved.' : '' }}
                 </flux:callout>
             @endif
         </div>

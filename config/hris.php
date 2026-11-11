@@ -16,4 +16,10 @@ return [
     */
     'late_tolerance_minutes' => (int) env('HRIS_LATE_TOLERANCE', 0),
 
+    /*
+    | Fingerprint scans. People often scan twice in a row; a scan within this many minutes
+    | of the first scan of the day is a double tap, not a clock out.
+    */
+    'scan_duplicate_minutes' => (int) env('HRIS_SCAN_DUPLICATE_MINUTES', 5),
+
 ];

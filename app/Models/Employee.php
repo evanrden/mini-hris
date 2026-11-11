@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  *
  * @property int $id
  * @property string $employee_number
+ * @property string|null $machine_pin
  * @property string $name
  * @property string $email
  * @property string|null $phone
@@ -34,7 +35,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string $ptkp_status
  */
 #[Fillable([
-    'employee_number', 'name', 'email', 'phone', 'department_id', 'position',
+    'employee_number', 'machine_pin', 'name', 'email', 'phone', 'department_id', 'position',
     'employment_status', 'join_date', 'end_date', 'base_salary', 'ptkp_status',
 ])]
 class Employee extends Model
@@ -68,8 +69,25 @@ class Employee extends Model
         return $this->hasMany(Attendance::class);
     }
 
+    /** @return HasMany<AttendancePunch, $this> */
+    public function punches(): HasMany
+    {
+        return $this->hasMany(AttendancePunch::class);
+    }
+
     /**
-     * Search by name, employee number, email or position, case-insensitive.
+     * Machine PINs are numbers; exports sometimes pad them ("00012"), machines don't ("12").
+     * Both become "12", so they always match.
+     */
+    public static function normalisePin(mixed $pin): string
+    {
+        $pin = trim((string) $pin);
+
+        return preg_match('/^\d+$/', $pin) ? (ltrim($pin, '0') ?: '0') : $pin;
+    }
+
+    /**
+     * Search by name, employee number, machine PIN, email or position, case-insensitive.
      * Written in plain standard SQL so it works on SQLite, MySQL and PostgreSQL:
      * "!" is the escape character, so % and _ typed by the user are matched literally.
      *
@@ -86,7 +104,7 @@ class Employee extends Model
         $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower($term)).'%';
 
         $query->where(function (Builder $q) use ($like) {
-            foreach (['name', 'employee_number', 'email', 'position'] as $column) {
+            foreach (['name', 'employee_number', 'machine_pin', 'email', 'position'] as $column) {
                 $q->orWhereRaw("lower({$column}) like ? escape '!'", [$like]);
             }
         });

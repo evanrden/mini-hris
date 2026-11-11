@@ -3,21 +3,16 @@
 namespace App\Services;
 
 use App\Models\Attendance;
+use App\Models\AttendancePunch;
 use App\Models\Employee;
 use Carbon\CarbonImmutable;
-use DateInterval;
-use DateTimeInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Cell\StringCell;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Common\Exception\OpenSpoutException;
-use OpenSpout\Reader\CSV\Options as CsvOptions;
-use OpenSpout\Reader\CSV\Reader as CsvReader;
-use OpenSpout\Reader\XLSX\Reader as XlsxReader;
 use OpenSpout\Writer\XLSX\Options as XlsxOptions;
 use OpenSpout\Writer\XLSX\Writer as XlsxWriter;
 use RuntimeException;
@@ -30,9 +25,14 @@ use Throwable;
  * gets into an HRIS: the machine exports a file, HR uploads it here. It works in two steps,
  * like real HRIS imports: analyze() checks the file and shows a preview without saving,
  * then commit() saves the valid rows in one transaction.
+ *
+ * @phpstan-type ImportRow array{row:int, employee_id:int, employee_number:string, date:string, clock_in:string, clock_out:?string,
+ *     replaces:bool, scan_count?:int, punches?: list<array{at:string, state:?int}>}
  */
 class AttendanceSpreadsheet
 {
+    public function __construct(private SpreadsheetReader $reader, private ScanLogImport $scans) {}
+
     /** Accepted header names per field (English + common Indonesian terms), all lowercased. */
     public const HEADERS = [
         'employee_number' => ['employee number', 'employee no', 'employee_number', 'no karyawan', 'no. karyawan', 'nik', 'nip', 'id karyawan', 'emp no'],
@@ -78,6 +78,37 @@ class AttendanceSpreadsheet
     }
 
     /** A ready-to-fill import template with two example rows. */
+    /**
+     * A small fingerprint log in ZKTeco attlog.dat format (no header, tab separated:
+     * PIN, date time, state, verify, work code, reserved, reserved), for trying the scan import.
+     * It has double taps, one person who forgot to scan out, and one unknown PIN (99999).
+     */
+    public function sampleScanLog(): string
+    {
+        $day = today()->subWeekday();
+        $lines = [];
+        $people = Employee::employedOn($day)->whereNotNull('machine_pin')->orderBy('employee_number')->limit(4)->pluck('machine_pin')->all();
+
+        foreach (array_values($people) as $i => $pin) {
+            $in = $day->setTime(7, 41 + $i * 7, 12);
+            $lines[] = [$pin, $in, 0];
+            if ($i === 0) {
+                $lines[] = [$pin, $in->addSeconds(3), 0];   // double tap
+            }
+            if ($i !== 2) {                                 // #3 forgot to scan out
+                $lines[] = [$pin, $day->setTime(17, 2 + $i * 4, 40), 1];
+            }
+        }
+        $lines[] = ['99999', $day->setTime(7, 58, 1), 0];
+
+        usort($lines, fn ($a, $b) => $a[1] <=> $b[1]);
+
+        $path = $this->reader->tempPath('txt');
+        file_put_contents($path, implode('', array_map(fn ($l) => "{$l[0]}\t{$l[1]->format('Y-m-d H:i:s')}\t{$l[2]}\t1\t0\t0\t0\n", $lines)));
+
+        return $path;
+    }
+
     public function template(): string
     {
         return $this->writeXlsx(function (XlsxWriter $writer) {
@@ -95,16 +126,18 @@ class AttendanceSpreadsheet
     /**
      * Check a file without saving anything.
      *
-     * @return array{rows: list<array{row:int, employee_id:int, employee_number:string, date:string, clock_in:string, clock_out:?string, replaces:bool}>,
-     *               new:int, replace:int, errors:list<array{row:int, message:string}>, from:?string, to:?string, hash:?string}
+     * @return array{rows: list<ImportRow>,
+     *               new:int, replace:int, errors:list<array{row:int, message:string}>, from:?string, to:?string, hash:?string,
+     *               layout:string, scans:int, known_scans:int, unused_scans:int}
      */
     public function analyze(string $path): array
     {
-        $result = ['rows' => [], 'new' => 0, 'replace' => 0, 'errors' => [], 'from' => null, 'to' => null, 'hash' => null];
+        $result = ['layout' => 'daily', 'rows' => [], 'new' => 0, 'replace' => 0, 'errors' => [], 'from' => null, 'to' => null, 'hash' => null,
+            'scans' => 0, 'known_scans' => 0, 'unused_scans' => 0];
 
         try {
             $result['hash'] = hash_file('sha256', $path) ?: null;
-            $rows = $this->readRows($path);
+            $rows = $this->reader->readRows($path);
         } catch (OpenSpoutException|RuntimeException|\ValueError) {
             $result['errors'][] = ['row' => 1, 'message' => 'The file could not be read. Open it in Excel and save it again as .xlsx or .csv.'];
 
@@ -117,69 +150,20 @@ class AttendanceSpreadsheet
             return $result;
         }
 
-        $columns = $this->mapHeader($rows->first());
+        $columns = $this->reader->mapHeader($rows->first(), self::HEADERS);
         $missing = array_diff(['employee_number', 'date', 'clock_in'], array_keys($columns));
-        if ($missing) {
-            $result['errors'][] = ['row' => 1, 'message' => 'Missing column(s): '.implode(', ', $missing).'. Download the template to see the expected headers.'];
+
+        if (! $missing) {
+            // One row per employee per day (the template, or a summary export).
+            $result = array_merge($result, $this->analyzeDaily($rows, $columns));
+        } elseif ($layout = $this->scans->layout($rows)) {
+            // One row per scan, straight from the fingerprint machine.
+            $result = array_merge($result, $this->scans->analyze($rows, $layout));
+        } else {
+            $result['errors'][] = ['row' => 1, 'message' => 'Missing column(s): '.implode(', ', $missing).'. Download the template to see the expected headers, '
+                .'or upload a fingerprint machine log (one row per scan, with a PIN and a date/time column).'];
 
             return $result;
-        }
-
-        // One query for all employees instead of one per row.
-        $employees = Employee::get(['id', 'employee_number', 'join_date', 'end_date'])
-            ->keyBy(fn (Employee $e) => strtoupper($e->employee_number));
-        $seen = [];
-
-        // Keys are spreadsheet row numbers; the header is row 1.
-        foreach ($rows->slice(1) as $rowNo => $cells) {
-            $cells = array_map($this->cleanCell(...), $cells);
-
-            if (collect($cells)->every(fn ($c) => $c === null || $c === '')) {
-                continue;   // blank line
-            }
-
-            $number = strtoupper((string) ($cells[$columns['employee_number']] ?? ''));
-            $employee = $employees->get($number);
-            $date = $this->parseDate($cells[$columns['date']] ?? null);
-            $in = $this->parseTime($cells[$columns['clock_in']] ?? null);
-            $outRaw = isset($columns['clock_out']) ? ($cells[$columns['clock_out']] ?? null) : null;
-            $out = $this->parseTime($outRaw);
-            $key = $number.'|'.$date?->toDateString();
-            $shown = mb_substr($number, 0, 30);   // never echo a whole cell back into the page
-
-            // Employment is checked by dates only, so a resigned employee's past days can still
-            // be imported (normal month-end backfill after a resignation).
-            $error = match (true) {
-                $number === '' => 'Employee number is empty.',
-                ! $employee => "Employee {$shown} not found.",
-                ! $date => 'Date is not valid. Use YYYY-MM-DD or DD/MM/YYYY.',
-                $date->isFuture() => 'Date '.$date->toDateString().' is in the future.',
-                $date->lt($employee->join_date) => "Date is before {$shown}'s join date (".$employee->join_date->toDateString().').',
-                $employee->end_date && $date->gt($employee->end_date) => "Date is after {$shown}'s last working day (".$employee->end_date->toDateString().').',
-                ! $in => 'Clock in is empty or not a time. Use HH:MM, e.g. 07:45.',
-                $outRaw !== null && $outRaw !== '' && ! $out => 'Clock out is not a time. Use HH:MM, e.g. 17:05.',
-                $out && $out <= $in => 'Clock out must be later than clock in.',
-                $date->isToday() && ($in > now()->format('H:i') || ($out && $out > now()->format('H:i'))) => 'A time today is later than now.',
-                isset($seen[$key]) => "Same employee and date as row {$seen[$key]}.",
-                default => null,
-            };
-
-            if ($error) {
-                $result['errors'][] = ['row' => $rowNo, 'message' => $error];
-
-                continue;
-            }
-
-            $seen[$key] = $rowNo;
-            $result['rows'][] = [
-                'row' => $rowNo,
-                'employee_id' => $employee->id,
-                'employee_number' => $employee->employee_number,
-                'date' => $date->toDateString(),
-                'clock_in' => $in,
-                'clock_out' => $out,
-                'replaces' => false,
-            ];
         }
 
         // Which valid rows would replace an existing record? One query for the whole file.
@@ -206,18 +190,93 @@ class AttendanceSpreadsheet
     }
 
     /**
+     * Day-per-row file: Employee number, Date, Clock in, (Clock out).
+     *
+     * @param  Collection<int, list<mixed>>  $rows
+     * @param  array<string, int>  $columns
+     * @return array{rows: list<ImportRow>, errors: list<array{row:int, message:string}>}
+     */
+    private function analyzeDaily(Collection $rows, array $columns): array
+    {
+        $valid = [];
+        $errors = [];
+
+        // One query for all employees instead of one per row.
+        $employees = Employee::get(['id', 'employee_number', 'join_date', 'end_date'])
+            ->keyBy(fn (Employee $e) => strtoupper($e->employee_number));
+        $seen = [];
+
+        // Keys are spreadsheet row numbers; the header is row 1.
+        foreach ($rows->slice(1) as $rowNo => $cells) {
+            $cells = array_map($this->reader->cleanCell(...), $cells);
+
+            if (collect($cells)->every(fn ($c) => $c === null || $c === '')) {
+                continue;   // blank line
+            }
+
+            $number = strtoupper((string) ($cells[$columns['employee_number']] ?? ''));
+            $employee = $employees->get($number);
+            $date = $this->reader->parseDate($cells[$columns['date']] ?? null);
+            $in = $this->reader->parseTime($cells[$columns['clock_in']] ?? null);
+            $outRaw = isset($columns['clock_out']) ? ($cells[$columns['clock_out']] ?? null) : null;
+            $out = $this->reader->parseTime($outRaw);
+            $key = $number.'|'.$date?->toDateString();
+            $shown = mb_substr($number, 0, 30);   // never echo a whole cell back into the page
+
+            // Employment is checked by dates only, so a resigned employee's past days can still
+            // be imported (normal month-end backfill after a resignation).
+            $error = match (true) {
+                $number === '' => 'Employee number is empty.',
+                ! $employee => "Employee {$shown} not found.",
+                ! $date => 'Date is not valid. Use YYYY-MM-DD or DD/MM/YYYY.',
+                $date->isFuture() => 'Date '.$date->toDateString().' is in the future.',
+                $date->lt($employee->join_date) => "Date is before {$shown}'s join date (".$employee->join_date->toDateString().').',
+                $employee->end_date && $date->gt($employee->end_date) => "Date is after {$shown}'s last working day (".$employee->end_date->toDateString().').',
+                ! $in => 'Clock in is empty or not a time. Use HH:MM, e.g. 07:45.',
+                $outRaw !== null && $outRaw !== '' && ! $out => 'Clock out is not a time. Use HH:MM, e.g. 17:05.',
+                $out && $out <= $in => 'Clock out must be later than clock in.',
+                $date->isToday() && ($in > now()->format('H:i') || ($out && $out > now()->format('H:i'))) => 'A time today is later than now.',
+                isset($seen[$key]) => "Same employee and date as row {$seen[$key]}.",
+                default => null,
+            };
+
+            if ($error) {
+                $errors[] = ['row' => $rowNo, 'message' => $error];
+
+                continue;
+            }
+
+            $seen[$key] = $rowNo;
+            $valid[] = [
+                'row' => $rowNo,
+                'employee_id' => $employee->id,
+                'employee_number' => $employee->employee_number,
+                'date' => $date->toDateString(),
+                'clock_in' => $in,
+                'clock_out' => $out,
+                'replaces' => false,
+            ];
+        }
+
+        return ['rows' => $valid, 'errors' => $errors];
+    }
+
+    /**
      * Save the valid rows from analyze(). All or nothing: one transaction.
      *
      * createOrFirst() inserts first and only reads the existing row if the unique
      * (employee_id, date) index refuses. A clock-in that happens while the import runs
      * can't crash it, and "keep existing" also protects rows created after the preview.
      *
-     * @param  list<array{employee_id:int, date:string, clock_in:string, clock_out:?string}>  $rows
-     * @return array{created:int, updated:int, skipped:int}
+     * Rows from a fingerprint log also carry their raw scans ('punches'). Those are always
+     * stored (re-importing the same scan is ignored), then linked to the day's attendance.
+     *
+     * @param  list<array{employee_id:int, date:string, clock_in:string, clock_out:?string, punches?: list<array{at:string, state:?int}>}>  $rows
+     * @return array{created:int, updated:int, skipped:int, scans:int}
      */
     public function commit(array $rows, bool $skipExisting = false): array
     {
-        $counts = ['created' => 0, 'updated' => 0, 'skipped' => 0];
+        $counts = ['created' => 0, 'updated' => 0, 'skipped' => 0, 'scans' => 0];
 
         DB::transaction(function () use ($rows, $skipExisting, &$counts) {
             foreach ($rows as $row) {
@@ -229,13 +288,22 @@ class AttendanceSpreadsheet
 
                 $record = Attendance::createOrFirst(['employee_id' => $row['employee_id'], 'date' => $row['date']], $values);
 
+                $kept = false;
                 if ($record->wasRecentlyCreated) {
                     $counts['created']++;
                 } elseif ($skipExisting) {
                     $counts['skipped']++;
+                    $kept = true;
                 } else {
                     $record->update($values);
                     $counts['updated']++;
+                }
+
+                if (isset($row['punches'])) {
+                    $counts['scans'] += $this->storePunches($record, $row['punches'], $kept);
+                } elseif (! $kept && ! $record->wasRecentlyCreated) {
+                    // Times typed in a day-per-row file replaced the scan-based times.
+                    AttendancePunch::where('attendance_id', $record->id)->update(['is_used' => false]);
                 }
             }
         });
@@ -244,9 +312,41 @@ class AttendanceSpreadsheet
     }
 
     /**
+     * Save new scans and link all of the day's scans to its attendance row. The two that became
+     * the clock in and clock out are marked as used; the rest stay as raw data.
+     * When an existing record was kept as it was, no scan is marked as used.
+     *
+     * @param  list<array{at:string, state:?int}>  $punches
+     */
+    private function storePunches(Attendance $record, array $punches, bool $kept): int
+    {
+        $now = now();
+        $inserted = AttendancePunch::insertOrIgnore(array_map(fn (array $p) => [
+            'employee_id' => $record->employee_id,
+            'work_date' => $record->date->toDateString(),
+            'punched_at' => $p['at'],
+            'state' => $p['state'],
+            'source' => 'import',
+            'is_used' => false,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ], $punches));
+
+        $day = AttendancePunch::where('employee_id', $record->employee_id)->where('work_date', $record->date->toDateString());
+        (clone $day)->update(['attendance_id' => $record->id, 'is_used' => false]);
+
+        if (! $kept) {
+            $used = array_filter([$record->clock_in->format('Y-m-d H:i:s'), $record->clock_out?->format('Y-m-d H:i:s')]);
+            (clone $day)->whereIn('punched_at', $used)->update(['is_used' => true]);
+        }
+
+        return $inserted;
+    }
+
+    /**
      * analyze() + commit() in one call (used by scripts and tests).
      *
-     * @return array{created:int, updated:int, skipped:int, errors:list<array{row:int, message:string}>}
+     * @return array{created:int, updated:int, skipped:int, scans:int, errors:list<array{row:int, message:string}>}
      */
     public function import(string $path, bool $skipExisting = false): array
     {
@@ -280,7 +380,7 @@ class AttendanceSpreadsheet
      */
     private function writeXlsx(callable $fill, array $widths): string
     {
-        $path = $this->tempPath('xlsx');
+        $path = $this->reader->tempPath('xlsx');
 
         $options = new XlsxOptions;
         foreach ($widths as $column => $width) {
@@ -299,183 +399,5 @@ class AttendanceSpreadsheet
         }
 
         return $path;
-    }
-
-    /**
-     * Read the first sheet. The format is decided by the file's content, not its name:
-     * an .xlsx file is a ZIP archive and always starts with "PK".
-     *
-     * Text files are turned into UTF-8 first, because fingerprint software and Indonesian Excel
-     * produce several encodings: UTF-8, Windows-1252 ("ANSI", e.g. with a non-breaking space
-     * pasted from a PDF) and UTF-16 ("Unicode Text"). Separators can be ",", ";" or tab.
-     *
-     * @return Collection<int, list<mixed>> rows keyed from 1 (row 1 = header)
-     */
-    private function readRows(string $path): Collection
-    {
-        $handle = @fopen($path, 'rb');
-        if ($handle === false) {
-            throw new RuntimeException('Cannot open the uploaded file.');
-        }
-        $start = (string) fread($handle, 4096);
-        fclose($handle);
-
-        $converted = null;
-
-        if (str_starts_with($start, "PK\x03\x04")) {
-            $reader = new XlsxReader;
-        } else {
-            $encoding = match (true) {
-                str_starts_with($start, "\xFF\xFE") => 'UTF-16LE',
-                str_starts_with($start, "\xFE\xFF") => 'UTF-16BE',
-                mb_check_encoding($start, 'UTF-8') => 'UTF-8',
-                default => 'Windows-1252',
-            };
-
-            // Outside UTF-16, a NUL byte or control characters (other than tab/newline) mean
-            // some other binary file: a photo, a PDF, an old .xls.
-            if (! str_starts_with($encoding, 'UTF-16')
-                && (str_contains($start, "\0") || ($encoding !== 'UTF-8' && preg_match('/[\x01-\x08\x0E-\x1F\x7F]/', $start)))) {
-                throw new RuntimeException('Not a text or Excel file.');
-            }
-
-            if ($encoding !== 'UTF-8') {
-                $text = (string) file_get_contents($path);
-                $text = mb_convert_encoding(str_starts_with($encoding, 'UTF-16') ? substr($text, 2) : $text, 'UTF-8', $encoding);
-                $converted = $this->tempPath('csv');
-                file_put_contents($converted, $text);
-                $start = substr($text, 0, 4096);
-            }
-
-            // Pick the separator used most on the header line. Indonesian Excel uses ";" because
-            // "," is the decimal mark; fingerprint software often uses tabs.
-            $firstLine = strtok($start, "\n") ?: '';
-            $counts = ["\t" => substr_count($firstLine, "\t"), ';' => substr_count($firstLine, ';'), ',' => substr_count($firstLine, ',')];
-            arsort($counts);
-            $delimiter = max($counts) > 0 ? (string) array_key_first($counts) : ',';
-
-            $reader = new CsvReader(new CsvOptions(FIELD_DELIMITER: $delimiter));
-        }
-
-        $rows = collect();
-        $i = 1;
-
-        try {
-            $reader->open($converted ?? $path);
-
-            foreach ($reader->getSheetIterator() as $sheet) {
-                foreach ($sheet->getRowIterator() as $row) {
-                    $rows[$i++] = $row->toArray();
-                }
-                break;   // first sheet only
-            }
-        } finally {
-            $reader->close();
-            if ($converted) {
-                @unlink($converted);
-            }
-        }
-
-        return $rows;
-    }
-
-    /**
-     * Trim normal spaces, non-breaking spaces and BOMs, and make sure text is valid UTF-8
-     * (anything else would break the page when it is shown back in the preview).
-     */
-    private function cleanCell(mixed $value): mixed
-    {
-        if (! is_string($value)) {
-            return $value;
-        }
-
-        $value = mb_scrub($value, 'UTF-8');
-
-        return (string) preg_replace('/^[\s\x{00A0}\x{FEFF}]+|[\s\x{00A0}\x{FEFF}]+$/u', '', $value);
-    }
-
-    private function tempPath(string $extension): string
-    {
-        $dir = storage_path('app/tmp');
-        if (! is_dir($dir)) {
-            mkdir($dir, 0755, true);
-        }
-
-        return $dir.DIRECTORY_SEPARATOR.Str::uuid().'.'.$extension;
-    }
-
-    /**
-     * @param  list<mixed>  $header
-     * @return array<string, int> field => column index
-     */
-    private function mapHeader(array $header): array
-    {
-        $map = [];
-
-        foreach ($header as $i => $label) {
-            $label = strtolower((string) $this->cleanCell((string) $label));   // also strips a BOM
-            foreach (self::HEADERS as $field => $aliases) {
-                if (! isset($map[$field]) && in_array($label, $aliases, true)) {
-                    $map[$field] = $i;
-                }
-            }
-        }
-
-        return $map;
-    }
-
-    private function parseDate(mixed $value): ?CarbonImmutable
-    {
-        if ($value instanceof DateTimeInterface) {
-            return CarbonImmutable::instance($value)->startOfDay();
-        }
-
-        // Excel serial date (days since 1899-12-30), e.g. 46330 = 2026-11-04. Shows up when the
-        // date cell has no date format applied, which some fingerprint-machine exports do.
-        if (is_int($value) || is_float($value) || (is_string($value) && ctype_digit($value) && strlen($value) === 5)) {
-            $days = (int) floor((float) $value);
-
-            return $days > 59 && $days < 100000 ? CarbonImmutable::create(1899, 12, 30)->addDays($days)->startOfDay() : null;
-        }
-
-        $value = trim((string) $value);
-        foreach (['Y-m-d', 'd/m/Y', 'd-m-Y', 'd/m/y', 'Y/m/d'] as $format) {
-            try {
-                $date = CarbonImmutable::createFromFormat('!'.$format, $value);
-                if ($date && $date->format($format) === $value) {
-                    return $date;
-                }
-            } catch (Throwable) {
-                // try the next format
-            }
-        }
-
-        return null;
-    }
-
-    /** Returns "HH:MM" or null. Accepts "7:45", "07:45:10", "07.45", Excel time cells and day fractions. */
-    private function parseTime(mixed $value): ?string
-    {
-        if ($value instanceof DateTimeInterface) {
-            return $value->format('H:i');
-        }
-        if ($value instanceof DateInterval) {
-            return sprintf('%02d:%02d', $value->h + $value->d * 24, $value->i);
-        }
-        if (is_float($value) || is_int($value)) {
-            if ($value < 0 || $value >= 1) {
-                return null;
-            }
-            $minutes = (int) round($value * 24 * 60);
-
-            return sprintf('%02d:%02d', intdiv($minutes, 60), $minutes % 60);
-        }
-
-        $value = str_replace('.', ':', trim((string) $value));   // "07.45" is common in Indonesia
-        if (preg_match('/^([01]?\d|2[0-3]):([0-5]\d)(:[0-5]\d)?$/', $value, $m)) {
-            return sprintf('%02d:%02d', $m[1], $m[2]);
-        }
-
-        return null;
     }
 }

@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Date;
 
 /**
@@ -51,6 +52,17 @@ class Attendance extends Model
     public function employee(): BelongsTo
     {
         return $this->belongsTo(Employee::class);
+    }
+
+    /**
+     * Raw fingerprint scans this day was worked out from (empty for web clock-ins and
+     * day-per-row imports).
+     *
+     * @return HasMany<AttendancePunch, $this>
+     */
+    public function punches(): HasMany
+    {
+        return $this->hasMany(AttendancePunch::class)->orderBy('punched_at');
     }
 
     /** Office start time on this attendance's day, e.g. 2026-11-10 08:00. */

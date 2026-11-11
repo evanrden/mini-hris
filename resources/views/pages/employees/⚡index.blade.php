@@ -35,6 +35,7 @@ new #[Title('Employees')] class extends Component {
     // stops someone from "editing" employee 5 while the form says they are adding a new one.
     #[Locked] public ?int $editingId = null;
     public string $employee_number = '';
+    public string $machine_pin = '';
     public string $name = '';
     public string $email = '';
     public string $phone = '';
@@ -113,6 +114,7 @@ new #[Title('Employees')] class extends Component {
 
         $this->editingId = $e->id;
         $this->employee_number = $e->employee_number;
+        $this->machine_pin = (string) $e->machine_pin;
         $this->name = $e->name;
         $this->email = $e->email;
         $this->phone = (string) $e->phone;
@@ -131,6 +133,7 @@ new #[Title('Employees')] class extends Component {
     {
         // Clean the input first, so "emp-0012 " and "Andi@Mail.com" are stored consistently.
         $this->employee_number = strtoupper(trim($this->employee_number));
+        $this->machine_pin = trim($this->machine_pin) === '' ? '' : Employee::normalisePin($this->machine_pin);
         $this->email = strtolower(trim($this->email));
         $this->name = trim($this->name);
         $this->position = trim($this->position);
@@ -138,6 +141,7 @@ new #[Title('Employees')] class extends Component {
 
         $validated = $this->validate([
             'employee_number' => ['required', 'string', 'max:20', 'regex:/^[A-Z0-9-]+$/', Rule::unique('employees')->ignore($this->editingId)],
+            'machine_pin' => ['nullable', 'regex:/^\d{1,9}$/', Rule::unique('employees')->ignore($this->editingId)],
             'name' => ['required', 'string', 'max:255', self::NO_FORMULA],
             'email' => ['required', 'email', 'max:255', Rule::unique('employees')->ignore($this->editingId)],
             'phone' => ['nullable', 'regex:/^08[0-9]{8,12}$/'],
@@ -153,12 +157,15 @@ new #[Title('Employees')] class extends Component {
             'join_date.before_or_equal' => 'The join date can be at most one year ahead.',
             'phone.regex' => 'Use an Indonesian mobile number, e.g. 081234567890 or +6281234567890.',
             'employee_number.regex' => 'Use letters, numbers and dashes only, e.g. EMP-0042.',
+            'machine_pin.regex' => 'The machine PIN is a number of up to 9 digits.',
+            'machine_pin.unique' => 'Another employee already uses this PIN on the fingerprint machine.',
             'name.not_regex' => 'The name cannot start with = + - or @.',
             'position.not_regex' => 'The position cannot start with = + - or @.',
             'end_date.after_or_equal' => 'The last working day cannot be before the join date.',
         ]);
 
         $validated['phone'] = $validated['phone'] ?: null;
+        $validated['machine_pin'] = $validated['machine_pin'] ?: null;
         $validated['end_date'] = $validated['end_date'] ?: null;
 
         // No "active" switch: the last working day alone decides whether someone still works
@@ -259,7 +266,7 @@ new #[Title('Employees')] class extends Component {
     private function resetForm(): void
     {
         $this->reset([
-            'editingId', 'employee_number', 'name', 'email', 'phone', 'department_id', 'position',
+            'editingId', 'employee_number', 'machine_pin', 'name', 'email', 'phone', 'department_id', 'position',
             'employment_status', 'join_date', 'end_date', 'base_salary', 'ptkp_status',
         ]);
         $this->resetValidation();
@@ -276,7 +283,7 @@ new #[Title('Employees')] class extends Component {
     </div>
 
     <div class="grid gap-3 md:grid-cols-3">
-        <flux:input wire:model.live.debounce.300ms="search" icon="magnifying-glass" placeholder="Search name, number, email, position" maxlength="100" clearable />
+        <flux:input wire:model.live.debounce.300ms="search" icon="magnifying-glass" placeholder="Search name, number, PIN, email, position" maxlength="100" clearable />
 
         <flux:select wire:model.live="department" placeholder="All departments">
             <flux:select.option value="">All departments</flux:select.option>
@@ -357,6 +364,7 @@ new #[Title('Employees')] class extends Component {
 
             <div class="grid gap-4 sm:grid-cols-2">
                 <flux:input wire:model="employee_number" label="Employee number" />
+                <flux:input wire:model="machine_pin" label="Machine PIN" description="The number this person is enrolled under on the fingerprint machine" inputmode="numeric" />
                 <flux:input wire:model="name" label="Full name" />
                 <flux:input wire:model="email" type="email" label="Work email" />
                 <flux:input wire:model="phone" label="Phone" placeholder="081234567890" />

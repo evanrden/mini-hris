@@ -443,7 +443,7 @@ class SecondReviewTest extends TestCase
 
         $result = $this->sheet()->commit($analysis['rows'], skipExisting: true);
 
-        $this->assertSame(['created' => 0, 'updated' => 0, 'skipped' => 1], $result);
+        $this->assertSame(['created' => 0, 'updated' => 0, 'skipped' => 1, 'scans' => 0], $result);
         $this->assertSame('07:10', Attendance::first()->clock_in->format('H:i'));
     }
 
