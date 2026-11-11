@@ -2,6 +2,7 @@
 
 use App\Models\Attendance;
 use App\Models\Employee;
+use App\Services\AttendanceClock;
 use App\Services\AttendanceSpreadsheet;
 use App\Services\AttendanceStats;
 use Carbon\CarbonImmutable;
@@ -15,9 +16,11 @@ use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\WithFileUploads;
+use Livewire\WithPagination;
 
 new #[Title('Attendance')] class extends Component {
     use WithFileUploads;
+    use WithPagination;
 
     #[Url] public string $date = '';
     public string $employee_id = '';
@@ -37,6 +40,7 @@ new #[Title('Attendance')] class extends Component {
     public function updatedDate(): void
     {
         $this->date = $this->normaliseDate($this->date);
+        $this->resetPage();
     }
 
     private function normaliseDate(?string $value): string
@@ -76,7 +80,8 @@ new #[Title('Attendance')] class extends Component {
         return Attendance::with(['employee.department', 'punches:id,attendance_id,punched_at,is_used'])
             ->where('date', $this->date)      // plain Y-m-d, so the date index is used
             ->orderBy('clock_in')
-            ->get();
+            ->orderBy('id')
+            ->paginate(50);                   // an estate can have 1,000+ people a day
     }
 
     #[Computed]
@@ -104,20 +109,15 @@ new #[Title('Attendance')] class extends Component {
         return $employee;
     }
 
-    public function clockIn(): void
+    public function clockIn(AttendanceClock $clock): void
     {
         if (! $employee = $this->chosenEmployee()) {
             return;
         }
 
-        // createOrFirst: if two clicks or two tabs clock in at the same moment, the unique
-        // (employee_id, date) index wins and we get the existing row instead of an error.
-        $row = Attendance::createOrFirst(
-            ['employee_id' => $employee->id, 'date' => today()->toDateString()],
-            ['clock_in' => now()],
-        );
+        [$row, $clockedIn] = $clock->clockIn($employee);
 
-        if (! $row->wasRecentlyCreated) {
+        if (! $clockedIn) {
             Flux::toast(variant: 'warning', text: 'Already clocked in at '.$row->clock_in->format('H:i').'.');
 
             return;
@@ -130,31 +130,23 @@ new #[Title('Attendance')] class extends Component {
         $this->reset('employee_id');
     }
 
-    public function clockOut(): void
+    public function clockOut(AttendanceClock $clock): void
     {
         if (! $employee = $this->chosenEmployee()) {
             return;
         }
 
-        $row = Attendance::where('employee_id', $employee->id)->where('date', today()->toDateString())->first();
+        [$status, $row] = $clock->clockOut($employee);
 
-        if (! $row) {
-            Flux::toast(variant: 'warning', text: 'This employee has not clocked in today.');
+        match ($status) {
+            'not_clocked_in' => Flux::toast(variant: 'warning', text: 'This employee has not clocked in today.'),
+            'already' => Flux::toast(variant: 'warning', text: 'Already clocked out at '.$row?->clock_out?->format('H:i').'.'),
+            'ok' => Flux::toast(variant: 'success', text: "{$employee->name} clocked out. {$row?->hoursWorked()} hours today."),
+        };
 
-            return;
+        if ($status === 'ok') {
+            $this->reset('employee_id');
         }
-
-        // Only set clock_out if it is still empty, so a double click can't move it.
-        $updated = Attendance::whereKey($row->id)->whereNull('clock_out')->update(['clock_out' => now()]);
-
-        if (! $updated) {
-            Flux::toast(variant: 'warning', text: 'Already clocked out at '.$row->fresh()->clock_out->format('H:i').'.');
-
-            return;
-        }
-
-        Flux::toast(variant: 'success', text: "{$employee->name} clocked out. {$row->fresh()->hoursWorked()} hours today.");
-        $this->reset('employee_id');
     }
 
     public function openImport(): void
@@ -198,6 +190,7 @@ new #[Title('Attendance')] class extends Component {
             'scans' => $analysis['scans'],
             'known_scans' => $analysis['known_scans'],
             'unused_scans' => $analysis['unused_scans'],
+            'duplicate_scans' => $analysis['duplicate_scans'],
             // Only what the preview shows; the raw scans stay out of the page state.
             'sample' => array_map(fn (array $r) => array_diff_key($r, ['punches' => true]), array_slice($analysis['rows'], 0, 5)),
         ];
@@ -265,6 +258,9 @@ new #[Title('Attendance')] class extends Component {
             <flux:heading size="xl" level="1">Attendance</flux:heading>
             <flux:text class="mt-1">
                 {{ $this->day->translatedFormat('l, d F Y') }}
+                @unless ($this->stats['is_working_day'])
+                    <flux:badge size="sm" color="zinc" class="ml-1">Day off</flux:badge>
+                @endunless
                 &middot; office hours {{ config('hris.work_start') }}&ndash;{{ config('hris.work_end') }}
                 @if (config('hris.late_tolerance_minutes'))
                     &middot; {{ config('hris.late_tolerance_minutes') }} min late tolerance
@@ -295,7 +291,7 @@ new #[Title('Attendance')] class extends Component {
             ['Present', $this->stats['present'], 'text-zinc-800 dark:text-white'],
             ['Late', $this->stats['late'], 'text-red-600 dark:text-red-400'],
             ['Still working', $this->stats['working'], 'text-blue-600 dark:text-blue-400'],
-            ['Absent', $this->stats['absent'], 'text-zinc-500'],
+            [$this->stats['is_working_day'] ? 'Absent' : 'Absent (day off)', $this->stats['is_working_day'] ? $this->stats['absent'] : '–', 'text-zinc-500'],
         ] as [$label, $value, $color])
             <div class="rounded-xl border border-zinc-200 p-4 dark:border-zinc-700">
                 <flux:text>{{ $label }}</flux:text>
@@ -322,7 +318,7 @@ new #[Title('Attendance')] class extends Component {
     @endif
 
     <div wire:loading.class="opacity-50" wire:loading.attr="aria-busy" wire:target="date">
-        <flux:table>
+        <flux:table :paginate="$this->attendances">
             <flux:table.columns>
                 <flux:table.column>Employee</flux:table.column>
                 <flux:table.column class="hidden md:table-cell">Department</flux:table.column>
@@ -405,6 +401,9 @@ new #[Title('Attendance')] class extends Component {
                                 Fingerprint log: {{ $preview['scans'] }} {{ $preview['scans'] === 1 ? 'scan' : 'scans' }} become {{ $preview['new'] + $preview['replace'] }} attendance {{ ($preview['new'] + $preview['replace']) === 1 ? 'day' : 'days' }}.
                                 @if ($preview['unused_scans'])
                                     {{ $preview['unused_scans'] }} extra {{ $preview['unused_scans'] === 1 ? 'scan' : 'scans' }} (double taps, breaks) are kept as raw data.
+                                @endif
+                                @if ($preview['duplicate_scans'])
+                                    {{ $preview['duplicate_scans'] }} repeated {{ $preview['duplicate_scans'] === 1 ? 'line' : 'lines' }} in the file counted once.
                                 @endif
                                 @if ($preview['known_scans'])
                                     {{ $preview['known_scans'] }} {{ $preview['known_scans'] === 1 ? 'scan was' : 'scans were' }} already imported.

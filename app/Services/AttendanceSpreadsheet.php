@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Attendance;
 use App\Models\AttendancePunch;
 use App\Models\Employee;
+use App\Support\WorkTime;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -41,35 +42,56 @@ class AttendanceSpreadsheet
         'clock_out' => ['clock out', 'clock_out', 'jam pulang', 'jam keluar', 'pulang', 'keluar', 'check out', 'out'],
     ];
 
-    /** Longest range one export may cover. */
-    public const MAX_EXPORT_DAYS = 366;
+    /**
+     * Longest range one export may cover. HR exports per payroll month; a month for 1,000
+     * employees takes about 10 seconds. A whole year would pass the web time limit, so longer
+     * exports need a background job (planned with the queue in a later step).
+     */
+    public const MAX_EXPORT_DAYS = 31;
 
     private const HEADER_STYLE_COLOR = 'E4E4E7';
 
-    /** Write attendance between two dates to an .xlsx file and return its path. */
+    /**
+     * Write attendance between two dates to an .xlsx file and return its path.
+     *
+     * Reads plain rows (no models) in one streamed query and works out late minutes and hours with the
+     * integer rules in WorkTime: a month for 1,000 employees is ~20,000 rows, and building a
+     * model plus Carbon objects for each row made that take 16 seconds.
+     */
     public function export(CarbonImmutable $from, CarbonImmutable $to): string
     {
         return $this->writeXlsx(function (XlsxWriter $writer) use ($from, $to) {
             $writer->addRow($this->headerRow(['Employee number', 'Name', 'Department', 'Date', 'Clock in', 'Clock out', 'Hours', 'Late (min)', 'Status']));
 
-            Attendance::with('employee.department')
-                ->whereBetween('date', [$from->toDateString(), $to->toDateString()])
-                ->orderBy('date')->orderBy('clock_in')
-                ->lazy()
-                ->each(function (Attendance $a) use ($writer) {
+            DB::table('attendances as a')
+                ->join('employees as e', 'e.id', '=', 'a.employee_id')
+                ->join('departments as d', 'd.id', '=', 'e.department_id')
+                ->whereBetween('a.date', [$from->toDateString(), $to->toDateString()])
+                ->orderBy('a.date')->orderBy('a.clock_in')->orderBy('a.id')
+                ->select(['a.id', 'a.date', 'a.clock_in', 'a.clock_out', 'e.employee_number', 'e.name', 'd.name as department'])
+                // One streamed query. chunk() would re-run the query with a growing OFFSET for
+                // every 2,000 rows, which gets slower and slower on big ranges.
+                ->cursor()
+                ->each(function (object $r) use ($writer) {
+                    $date = substr((string) $r->date, 0, 10);
+                    $in = (string) $r->clock_in;
+                    $out = $r->clock_out === null ? null : (string) $r->clock_out;
+                    $late = WorkTime::lateMinutes($date, $in);
+                    $hours = WorkTime::hoursWorked($in, $out);
+
                     $writer->addRow(new Row([
                         // Text from users goes in as plain strings, never formulas (see safeText).
-                        $this->safeText($a->employee->employee_number),
-                        $this->safeText($a->employee->name),
-                        $this->safeText($a->employee->department->name),
-                        new StringCell($a->date->toDateString(), null),
-                        new StringCell($a->clock_in->format('H:i'), null),
-                        new StringCell($a->clock_out?->format('H:i') ?? '', null),
-                        Cell::fromValue($a->hoursWorked() ?? ''),
-                        Cell::fromValue($a->minutesLate()),
+                        $this->safeText($r->employee_number),
+                        $this->safeText($r->name),
+                        $this->safeText($r->department),
+                        new StringCell($date, null),
+                        new StringCell(substr($in, 11, 5), null),
+                        new StringCell($out ? substr($out, 11, 5) : '', null),
+                        Cell::fromValue($hours ?? ''),
+                        Cell::fromValue($late),
                         new StringCell(match (true) {
-                            ! $a->clock_out => 'No clock out',
-                            $a->isLate() => 'Late',
+                            $out === null => 'No clock out',
+                            $late > 0 => 'Late',
                             default => 'On time',
                         }, null),
                     ]));
@@ -77,7 +99,6 @@ class AttendanceSpreadsheet
         }, [1 => 16, 2 => 28, 3 => 26, 4 => 12, 5 => 12, 6 => 12, 7 => 12, 8 => 12, 9 => 14]);
     }
 
-    /** A ready-to-fill import template with two example rows. */
     /**
      * A small fingerprint log in ZKTeco attlog.dat format (no header, tab separated:
      * PIN, date time, state, verify, work code, reserved, reserved), for trying the scan import.
@@ -128,12 +149,12 @@ class AttendanceSpreadsheet
      *
      * @return array{rows: list<ImportRow>,
      *               new:int, replace:int, errors:list<array{row:int, message:string}>, from:?string, to:?string, hash:?string,
-     *               layout:string, scans:int, known_scans:int, unused_scans:int}
+     *               layout:string, scans:int, known_scans:int, unused_scans:int, duplicate_scans:int}
      */
     public function analyze(string $path): array
     {
         $result = ['layout' => 'daily', 'rows' => [], 'new' => 0, 'replace' => 0, 'errors' => [], 'from' => null, 'to' => null, 'hash' => null,
-            'scans' => 0, 'known_scans' => 0, 'unused_scans' => 0];
+            'scans' => 0, 'known_scans' => 0, 'unused_scans' => 0, 'duplicate_scans' => 0];
 
         try {
             $result['hash'] = hash_file('sha256', $path) ?: null;
@@ -164,6 +185,10 @@ class AttendanceSpreadsheet
                 .'or upload a fingerprint machine log (one row per scan, with a PIN and a date/time column).'];
 
             return $result;
+        }
+
+        if (! $result['rows'] && ! $result['errors']) {
+            $result['errors'][] = ['row' => 1, 'message' => 'The file has a header but no data rows.'];
         }
 
         // Which valid rows would replace an existing record? One query for the whole file.
@@ -264,12 +289,14 @@ class AttendanceSpreadsheet
     /**
      * Save the valid rows from analyze(). All or nothing: one transaction.
      *
-     * createOrFirst() inserts first and only reads the existing row if the unique
-     * (employee_id, date) index refuses. A clock-in that happens while the import runs
-     * can't crash it, and "keep existing" also protects rows created after the preview.
+     * Set-based, so a month of fingerprint scans for a whole estate (20,000+ scans) saves in
+     * seconds: per 500 days there is one read, one upsert of the days, one insert of the new
+     * scans, and two updates that link the scans to their day. Querying per day took 40,000
+     * queries for such a file and went past the web time limit.
      *
-     * Rows from a fingerprint log also carry their raw scans ('punches'). Those are always
-     * stored (re-importing the same scan is ignored), then linked to the day's attendance.
+     * The unique (employee_id, date) index decides what is new: a clock-in that happens while
+     * the import runs can't crash it, and "keep existing" also protects rows created after
+     * the preview.
      *
      * @param  list<array{employee_id:int, date:string, clock_in:string, clock_out:?string, punches?: list<array{at:string, state:?int}>}>  $rows
      * @return array{created:int, updated:int, skipped:int, scans:int}
@@ -279,32 +306,50 @@ class AttendanceSpreadsheet
         $counts = ['created' => 0, 'updated' => 0, 'skipped' => 0, 'scans' => 0];
 
         DB::transaction(function () use ($rows, $skipExisting, &$counts) {
-            foreach ($rows as $row) {
-                $day = CarbonImmutable::parse($row['date']);
-                $values = [
-                    'clock_in' => $day->setTimeFromTimeString($row['clock_in']),
-                    'clock_out' => $row['clock_out'] ? $day->setTimeFromTimeString($row['clock_out']) : null,
-                ];
+            foreach (array_chunk($rows, 500) as $chunk) {
+                $existing = Attendance::query()
+                    ->whereIn('employee_id', array_unique(array_column($chunk, 'employee_id')))
+                    ->whereIn('date', array_unique(array_column($chunk, 'date')))
+                    ->toBase()
+                    ->get(['employee_id', 'date'])
+                    ->mapWithKeys(fn (object $a) => [$a->employee_id.'|'.substr((string) $a->date, 0, 10) => true]);
 
-                $record = Attendance::createOrFirst(['employee_id' => $row['employee_id'], 'date' => $row['date']], $values);
+                $days = [];
+                $punches = [];
+                foreach ($chunk as $row) {
+                    $exists = $existing->has($row['employee_id'].'|'.$row['date']);
+                    $exists ? ($skipExisting ? $counts['skipped']++ : $counts['updated']++) : $counts['created']++;
 
-                $kept = false;
-                if ($record->wasRecentlyCreated) {
-                    $counts['created']++;
-                } elseif ($skipExisting) {
-                    $counts['skipped']++;
-                    $kept = true;
-                } else {
-                    $record->update($values);
-                    $counts['updated']++;
+                    $days[] = [
+                        'employee_id' => $row['employee_id'],
+                        'date' => $row['date'],
+                        'clock_in' => $this->stamp($row['date'], $row['clock_in']),
+                        'clock_out' => $row['clock_out'] ? $this->stamp($row['date'], $row['clock_out']) : null,
+                    ];
+
+                    foreach ($row['punches'] ?? [] as $p) {
+                        $punches[] = [
+                            'employee_id' => $row['employee_id'],
+                            'work_date' => $row['date'],
+                            'punched_at' => $p['at'],
+                            'state' => $p['state'],
+                            'source' => 'import',
+                            'is_used' => false,
+                        ];
+                    }
                 }
 
-                if (isset($row['punches'])) {
-                    $counts['scans'] += $this->storePunches($record, $row['punches'], $kept);
-                } elseif (! $kept && ! $record->wasRecentlyCreated) {
-                    // Times typed in a day-per-row file replaced the scan-based times.
-                    AttendancePunch::where('attendance_id', $record->id)->update(['is_used' => false]);
+                // On a clash with an existing day: replace its times, or (keep existing) change nothing.
+                Attendance::upsert($days, ['employee_id', 'date'], $skipExisting ? ['employee_id'] : ['clock_in', 'clock_out', 'updated_at']);
+
+                foreach (array_chunk($punches, 500) as $batch) {
+                    // analyze() already left out scans that were saved before; a scan saved in the
+                    // meantime is simply kept (no error, no duplicate).
+                    $counts['scans'] += count($batch);
+                    AttendancePunch::upsert($batch, ['employee_id', 'punched_at'], ['updated_at']);
                 }
+
+                $this->linkPunches($chunk);
             }
         });
 
@@ -312,35 +357,32 @@ class AttendanceSpreadsheet
     }
 
     /**
-     * Save new scans and link all of the day's scans to its attendance row. The two that became
-     * the clock in and clock out are marked as used; the rest stay as raw data.
-     * When an existing record was kept as it was, no scan is marked as used.
+     * Link the scans of these days to their attendance row, and mark the scans that are the
+     * clock in or clock out as used. Two UPDATE statements for the whole chunk, written in plain
+     * SQL (correlated subqueries) that SQLite, MySQL and PostgreSQL all accept.
      *
-     * @param  list<array{at:string, state:?int}>  $punches
+     * @param  list<array{employee_id:int, date:string}>  $rows
      */
-    private function storePunches(Attendance $record, array $punches, bool $kept): int
+    private function linkPunches(array $rows): void
     {
-        $now = now();
-        $inserted = AttendancePunch::insertOrIgnore(array_map(fn (array $p) => [
-            'employee_id' => $record->employee_id,
-            'work_date' => $record->date->toDateString(),
-            'punched_at' => $p['at'],
-            'state' => $p['state'],
-            'source' => 'import',
-            'is_used' => false,
-            'created_at' => $now,
-            'updated_at' => $now,
-        ], $punches));
+        $scope = fn () => DB::table('attendance_punches')
+            ->whereIn('employee_id', array_unique(array_column($rows, 'employee_id')))
+            ->whereIn('work_date', array_unique(array_column($rows, 'date')));
 
-        $day = AttendancePunch::where('employee_id', $record->employee_id)->where('work_date', $record->date->toDateString());
-        (clone $day)->update(['attendance_id' => $record->id, 'is_used' => false]);
+        $scope()->update(['attendance_id' => DB::raw(
+            '(select a.id from attendances a where a.employee_id = attendance_punches.employee_id and a.date = attendance_punches.work_date)'
+        )]);
 
-        if (! $kept) {
-            $used = array_filter([$record->clock_in->format('Y-m-d H:i:s'), $record->clock_out?->format('Y-m-d H:i:s')]);
-            (clone $day)->whereIn('punched_at', $used)->update(['is_used' => true]);
-        }
+        $scope()->update(['is_used' => DB::raw(
+            'exists (select 1 from attendances a where a.id = attendance_punches.attendance_id '
+            .'and (a.clock_in = attendance_punches.punched_at or a.clock_out = attendance_punches.punched_at))'
+        )]);
+    }
 
-        return $inserted;
+    /** "2026-11-09" + "07:45" or "07:45:12" => "2026-11-09 07:45:12", as datetime columns store it. */
+    private function stamp(string $date, string $time): string
+    {
+        return $date.' '.(strlen($time) === 5 ? $time.':00' : $time);
     }
 
     /**
@@ -389,6 +431,17 @@ class AttendanceSpreadsheet
 
         $writer = new XlsxWriter($options);
 
+        // A PHP time-limit stop can't be caught; this still removes the half-written file.
+        $guard = new class
+        {
+            public bool $done = false;
+        };
+        register_shutdown_function(function () use ($guard, $path) {
+            if (! $guard->done) {
+                @unlink($path);
+            }
+        });
+
         try {
             $writer->openToFile($path);
             $fill($writer);
@@ -397,6 +450,8 @@ class AttendanceSpreadsheet
             @unlink($path);
             throw $e;
         }
+
+        $guard->done = true;
 
         return $path;
     }

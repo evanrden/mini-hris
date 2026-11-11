@@ -48,22 +48,24 @@ class AttendanceSeeder extends Seeder
                     ['clock_in' => $in, 'clock_out' => $out],
                 );
 
-                if ($out) {
-                    $scans = [[$in, true], [$out, true]];
-                    if (fake()->boolean(25)) {
-                        $scans[] = [$in->addSeconds(fake()->numberBetween(1, 4)), false];   // double tap
-                    }
-                    foreach ($scans as [$at, $used]) {
-                        AttendancePunch::create([
-                            'employee_id' => $employee->id,
-                            'attendance_id' => $attendance->id,
-                            'work_date' => $day->toDateString(),
-                            'punched_at' => $at,
-                            'state' => $at === $out ? 1 : 0,
-                            'source' => 'machine',
-                            'is_used' => $used,
-                        ]);
-                    }
+                // Running the seeder again replaces the day's scans (random times could clash).
+                AttendancePunch::where('employee_id', $employee->id)->where('work_date', $day->toDateString())->delete();
+
+                // Past days come from the fingerprint machine, today's clock-ins from the app.
+                $scans = $out ? [[$in, 0, true], [$out, 1, true]] : [[$in, 0, true]];
+                if ($out && fake()->boolean(25)) {
+                    $scans[] = [$in->addSeconds(fake()->numberBetween(1, 4)), 0, false];   // double tap
+                }
+                foreach ($scans as [$at, $state, $used]) {
+                    AttendancePunch::create([
+                        'employee_id' => $employee->id,
+                        'attendance_id' => $attendance->id,
+                        'work_date' => $day->toDateString(),
+                        'punched_at' => $at,
+                        'state' => $state,
+                        'source' => $out ? 'machine' : 'web',
+                        'is_used' => $used,
+                    ]);
                 }
             }
         }

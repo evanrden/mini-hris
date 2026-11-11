@@ -4,7 +4,7 @@ namespace App\Services;
 
 use App\Models\Attendance;
 use App\Models\Employee;
-use Carbon\CarbonImmutable;
+use App\Support\WorkTime;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 
@@ -14,34 +14,33 @@ use Illuminate\Support\Collection;
 class AttendanceStats
 {
     /**
-     * @return array{employed:int, present:int, late:int, working:int, absent:int}
+     * Absent = on the payroll that day, a working day, and no attendance row. New hires who
+     * hadn't started, people who had already left, and days off (weekends) are never absent.
+     *
+     * @return array{employed:int, present:int, late:int, working:int, absent:int, is_working_day:bool}
      */
     public function forDay(CarbonInterface $day): array
     {
         $date = $day->toDateString();
-        $rows = Attendance::where('date', $date)->get(['id', 'employee_id', 'date', 'clock_in', 'clock_out']);
+        $rows = Attendance::where('date', $date)->toBase()->get(['employee_id', 'clock_in', 'clock_out']);
 
-        // Absent = on the payroll that day and no attendance row. New hires who hadn't started
-        // and people who had already left are not absent.
         $employedIds = Employee::employedOn($date)->pluck('id');
-        $presentIds = $rows->pluck('employee_id');
+        $workingDay = WorkTime::isWorkingDay($day);
 
         return [
             'employed' => $employedIds->count(),
             'present' => $rows->count(),
-            'late' => $rows->filter->isLate()->count(),
+            'late' => $rows->filter(fn (object $r) => WorkTime::lateMinutes($date, (string) $r->clock_in) > 0)->count(),
             'working' => $rows->whereNull('clock_out')->count(),
-            'absent' => $employedIds->diff($presentIds)->count(),
+            'absent' => $workingDay ? $employedIds->diff($rows->pluck('employee_id'))->count() : 0,
+            'is_working_day' => $workingDay,
         ];
     }
 
     /**
      * Current employees who were late most often in the last $days days (today included).
-     * Ranked by number of late days, then by total late minutes.
-     *
-     * Only three small columns are loaded (no models), so this stays light with hundreds of
-     * employees. Late minutes are worked out in PHP because time functions differ between
-     * SQLite, MySQL and PostgreSQL.
+     * Ranked by number of late days, then by total late minutes. Only three small columns are
+     * loaded (no models), so this stays light with hundreds of employees.
      *
      * @return Collection<int, array{employee: Employee, times: int, minutes: int}>
      */
@@ -49,8 +48,6 @@ class AttendanceStats
     {
         $from = today()->subDays($days - 1)->toDateString();
         $to = today()->toDateString();
-        $tolerance = (int) config('hris.late_tolerance_minutes');
-        $start = (string) config('hris.work_start');
 
         $rows = Attendance::query()
             ->whereBetween('date', [$from, $to])
@@ -61,11 +58,9 @@ class AttendanceStats
         /** @var array<int, array{times: int, minutes: int}> $totals employee id => late days and minutes */
         $totals = [];
         foreach ($rows as $r) {
-            $workStart = CarbonImmutable::parse($r->date)->setTimeFromTimeString($start);
-            $in = CarbonImmutable::parse($r->clock_in)->startOfMinute();
-            $minutes = $in->gt($workStart) ? (int) $workStart->diffInMinutes($in) : 0;
+            $minutes = WorkTime::lateMinutes(substr((string) $r->date, 0, 10), (string) $r->clock_in);
 
-            if ($minutes > $tolerance) {
+            if ($minutes > 0) {
                 $id = (int) $r->employee_id;
                 $totals[$id] = [
                     'times' => ($totals[$id]['times'] ?? 0) + 1,

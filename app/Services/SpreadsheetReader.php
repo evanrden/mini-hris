@@ -208,10 +208,15 @@ class SpreadsheetReader
     public function parseDateTime(mixed $value): ?CarbonImmutable
     {
         if ($value instanceof DateTimeInterface) {
-            return CarbonImmutable::instance($value);
+            // An Excel time-only cell comes back as a date in 1899: that's a time, not a scan.
+            return (int) $value->format('Y') < 1900 ? null : CarbonImmutable::instance($value);
         }
 
         if (is_float($value) || is_int($value)) {
+            // A whole number is a date without a time; reading it as 00:00 would hide a missing time.
+            if (floor($value) == $value) {
+                return null;
+            }
             $date = $this->parseDate((int) floor($value));
             $seconds = (int) round(($value - floor($value)) * 86400);
 

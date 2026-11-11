@@ -78,7 +78,7 @@ new #[Title('Employees')] class extends Component {
 
         return Employee::query()
             ->with('department')
-            ->withCount('attendances')
+            ->withCount(['attendances', 'punches'])
             ->search(mb_substr($this->search, 0, 100))
             ->when(! $this->showFormer, fn ($q) => $q->current())
             ->when($this->department, fn ($q) => $q->where('department_id', $this->department))
@@ -190,8 +190,16 @@ new #[Title('Employees')] class extends Component {
                 return;
             }
 
-            $query = \App\Models\Attendance::where('employee_id', $this->editingId);
-            $date = $edge === 'first' ? $query->min('date') : $query->max('date');
+            // Both the attendance days and the raw scans (a scan can exist without a day,
+            // e.g. when "keep existing records" was ticked on an import).
+            $days = \App\Models\Attendance::where('employee_id', $this->editingId);
+            $scans = \App\Models\AttendancePunch::where('employee_id', $this->editingId);
+            $dates = array_filter([
+                $edge === 'first' ? $days->min('date') : $days->max('date'),
+                $edge === 'first' ? $scans->min('work_date') : $scans->max('work_date'),
+            ]);
+            $date = $dates ? ($edge === 'first' ? min($dates) : max($dates)) : null;
+            $date = $date ? substr((string) $date, 0, 10) : null;
 
             if ($date && ($edge === 'first' ? $value > $date : $value < $date)) {
                 $fail(($edge === 'first' ? 'The join date' : 'The last working day').' must cover the attendance already recorded ('
@@ -217,7 +225,7 @@ new #[Title('Employees')] class extends Component {
     #[Computed]
     public function deleting(): ?Employee
     {
-        return $this->deletingId ? Employee::withCount('attendances')->find($this->deletingId) : null;
+        return $this->deletingId ? Employee::withCount(['attendances', 'punches'])->find($this->deletingId) : null;
     }
 
     /**
@@ -236,11 +244,14 @@ new #[Title('Employees')] class extends Component {
         }
 
         $deleted = DB::transaction(function () use ($employee) {
-            if (! $employee->attendances()->exists()) {
+            if (! $employee->attendances()->exists() && ! $employee->punches()->exists()) {
                 try {
-                    return (bool) $employee->delete();
+                    // A nested transaction is a savepoint: if the delete fails, only the savepoint
+                    // is rolled back. On PostgreSQL a failed statement would otherwise abort the
+                    // whole transaction and the update below would fail too.
+                    return DB::transaction(fn () => (bool) $employee->delete());
                 } catch (QueryException) {
-                    // attendance was added in the meantime: fall through to deactivate
+                    // attendance or a scan was added in the meantime: fall through to deactivate
                 }
             }
 
@@ -341,7 +352,7 @@ new #[Title('Employees')] class extends Component {
                         <flux:table.cell align="end" class="tabular-nums">Rp {{ number_format($e->base_salary, 0, ',', '.') }}</flux:table.cell>
                         <flux:table.cell align="end">
                             <flux:button size="sm" variant="ghost" icon="pencil-square" wire:click="edit({{ $e->id }})" aria-label="Edit {{ $e->name }}" />
-                            @if ($e->isCurrent() || ! $e->attendances_count)
+                            @if ($e->isCurrent() || ! ($e->attendances_count + $e->punches_count))
                                 <flux:button size="sm" variant="ghost" icon="trash" wire:click="confirmDelete({{ $e->id }})" aria-label="Remove {{ $e->name }}" />
                             @endif
                         </flux:table.cell>
@@ -405,11 +416,11 @@ new #[Title('Employees')] class extends Component {
     {{-- Delete / deactivate confirmation --}}
     <flux:modal name="confirm-delete" class="min-w-[22rem] max-w-md">
         <div class="space-y-6">
-            @if ($this->deleting?->attendances_count)
+            @if (($this->deleting?->attendances_count + $this->deleting?->punches_count))
                 <div>
                     <flux:heading size="lg">Deactivate {{ $this->deleting->name }}?</flux:heading>
                     <flux:text class="mt-2">
-                        This employee has {{ $this->deleting->attendances_count }} attendance records, so they can't be deleted.
+                        This employee has {{ $this->deleting->attendances_count }} attendance records and {{ $this->deleting->punches_count }} scans, so they can't be deleted.
                         Today becomes their last working day, and their history is kept for payroll and audits.
                     </flux:text>
                 </div>
@@ -423,7 +434,7 @@ new #[Title('Employees')] class extends Component {
                 <flux:modal.close>
                     <flux:button variant="ghost">Cancel</flux:button>
                 </flux:modal.close>
-                <flux:button variant="danger" wire:click="delete">{{ $this->deleting?->attendances_count ? 'Deactivate' : 'Delete' }}</flux:button>
+                <flux:button variant="danger" wire:click="delete">{{ ($this->deleting?->attendances_count + $this->deleting?->punches_count) ? 'Deactivate' : 'Delete' }}</flux:button>
             </div>
         </div>
     </flux:modal>

@@ -51,7 +51,12 @@ new #[Title('Dashboard')] class extends Component {
 <section class="w-full space-y-6">
     <div>
         <flux:heading size="xl" level="1">Dashboard</flux:heading>
-        <flux:text class="mt-1">{{ today()->translatedFormat('l, d F Y') }}</flux:text>
+        <flux:text class="mt-1">
+            {{ today()->translatedFormat('l, d F Y') }}
+            @unless ($this->today['is_working_day'])
+                <flux:badge size="sm" color="zinc" class="ml-1">Day off</flux:badge>
+            @endunless
+        </flux:text>
     </div>
 
     <div class="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -59,7 +64,7 @@ new #[Title('Dashboard')] class extends Component {
             ['Employees on payroll', $this->today['employed'], 'text-zinc-800 dark:text-white', route('employees.index')],
             ['Present today', $this->today['present'], 'text-green-600 dark:text-green-400', route('attendance.index')],
             ['Late today', $this->today['late'], 'text-red-600 dark:text-red-400', route('attendance.index')],
-            ['Not clocked in', $this->today['absent'], 'text-zinc-500', route('attendance.index')],
+            [$this->today['is_working_day'] ? 'Not clocked in' : 'Not clocked in (day off)', $this->today['is_working_day'] ? $this->today['absent'] : '–', 'text-zinc-500', route('attendance.index')],
         ] as [$label, $value, $color, $href])
             <a href="{{ $href }}" wire:navigate class="rounded-xl border border-zinc-200 p-4 transition hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-700/40">
                 <flux:text>{{ $label }}</flux:text>

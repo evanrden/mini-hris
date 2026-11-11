@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\WorkTime;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Database\Factories\AttendanceFactory;
@@ -71,32 +72,21 @@ class Attendance extends Model
         return $this->date->setTimeFromTimeString(config('hris.work_start'));
     }
 
-    /**
-     * Late = clocked in after start time + tolerance. Compared per minute, so 08:00:30
-     * still counts as 08:00 (fingerprint machines and payroll work in whole minutes).
-     */
+    /** Late = clocked in after start time + tolerance (rules in WorkTime). */
     public function isLate(): bool
     {
-        $deadline = $this->workStart()->addMinutes((int) config('hris.late_tolerance_minutes'));
-
-        return $this->clock_in->startOfMinute()->greaterThan($deadline);
+        return $this->minutesLate() > 0;
     }
 
     /** Minutes late counted from the start time (not from the tolerance), 0 when on time. */
     public function minutesLate(): int
     {
-        return $this->isLate()
-            ? (int) $this->workStart()->diffInMinutes($this->clock_in->startOfMinute())
-            : 0;
+        return WorkTime::lateMinutes($this->date->toDateString(), WorkTime::stamp($this->clock_in));
     }
 
     /** Hours worked, rounded to 1 decimal. Null if the employee hasn't clocked out yet. */
     public function hoursWorked(): ?float
     {
-        if (! $this->clock_out) {
-            return null;
-        }
-
-        return round($this->clock_in->diffInMinutes($this->clock_out) / 60, 1);
+        return $this->clock_out ? WorkTime::hoursWorked(WorkTime::stamp($this->clock_in), WorkTime::stamp($this->clock_out)) : null;
     }
 }

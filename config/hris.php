@@ -17,9 +17,18 @@ return [
     'late_tolerance_minutes' => (int) env('HRIS_LATE_TOLERANCE', 0),
 
     /*
-    | Fingerprint scans. People often scan twice in a row; a scan within this many minutes
-    | of the first scan of the day is a double tap, not a clock out.
+    | Working days as ISO weekday numbers (1 = Monday ... 7 = Sunday). "1,2,3,4,5" is a
+    | 5-day week; many plantations and factories work Saturdays too: "1,2,3,4,5,6".
+    | Days off never count as absent. Public holidays come with the holiday calendar.
     */
-    'scan_duplicate_minutes' => (int) env('HRIS_SCAN_DUPLICATE_MINUTES', 5),
+    'work_days' => env('HRIS_WORK_DAYS', '1,2,3,4,5'),
+
+    /*
+    | Fingerprint scans: the first scan of the day is the clock in. The last scan only counts
+    | as the clock out when it is at least this many minutes later. That way a double tap
+    | (07:45 and 07:52) gives "no clock out" for HR to check, instead of 0.1 hours worked.
+    | A clock out made in the app always counts.
+    */
+    'min_work_minutes' => (int) env('HRIS_MIN_WORK_MINUTES', 60),
 
 ];

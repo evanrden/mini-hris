@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\AttendancePunch;
 use App\Models\Employee;
+use App\Support\PunchPairing;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
@@ -17,10 +18,9 @@ use Illuminate\Support\Collection;
  *  - Fingerspot: PIN, ScanDate, VerifyMode, IOMode
  *  - Indonesian exports: NIK / ID Absen, Nama, Tanggal, Jam
  *
- * Pairing is "First In, Last Out" (as CATAPA does): per employee per day the first scan is the
- * clock in and the last scan is the clock out. The machine's in/out flag is stored but not used,
- * because it is often wrong (people forget to press the In/Out key). Scans already saved by an
- * earlier upload are included, so a morning file and an evening file make one complete day.
+ * Pairing is "First In, Last Out" (see PunchPairing). Scans already saved, by an earlier upload
+ * or by clock in/out in the app, are included, so a morning file and an evening file make one
+ * complete day and an upload never undoes a web clock-in.
  *
  * Not handled yet: night shifts that cross midnight (they need shifts, a later step).
  *
@@ -31,13 +31,15 @@ class ScanLogImport
     /** Accepted header names per field, lowercased. */
     public const HEADERS = [
         'pin' => ['pin', 'ac-no.', 'ac-no', 'ac no', 'ac no.', 'user id', 'userid', 'enroll number', 'enrollnumber', 'enroll no',
-            'badge number', 'id mesin', 'id absen', 'no. id', 'no id', 'no absen', 'machine pin'],
+            'badge number', 'id mesin', 'id absen', 'no. id', 'no id', 'no absen', 'machine pin',
+            'employee id', 'emp id', 'personnel id', 'person id'],   // BioTime 8 calls the machine PIN "Employee ID"
         'employee_number' => AttendanceSpreadsheet::HEADERS['employee_number'],
-        'datetime' => ['datetime', 'date time', 'date/time', 'scan date', 'scandate', 'scan time', 'scantime', 'tanggal scan', 'waktu scan',
-            'waktu', 'tanggal/jam', 'tanggal jam', 'tanggal & jam', 'check time', 'checktime', 'punch time', 'timestamp'],
-        'date' => ['date', 'tanggal', 'tgl'],
-        'time' => ['time', 'jam', 'jam scan'],
-        'state' => ['state', 'status', 'iomode', 'io mode', 'in/out', 'check type', 'checktype'],
+        'datetime' => ['datetime', 'date time', 'date/time', 'scan date', 'scandate', 'tanggal scan', 'tanggal/jam', 'tanggal jam',
+            'tanggal & jam', 'check time', 'checktime', 'timestamp'],
+        'date' => ['date', 'tanggal', 'tgl', 'punch date'],
+        // These usually hold only the time, but some exports put the date in them too; both work.
+        'time' => ['time', 'jam', 'jam scan', 'waktu', 'waktu scan', 'scan time', 'scantime', 'punch time'],
+        'state' => ['state', 'status', 'iomode', 'io mode', 'in/out', 'check type', 'checktype', 'punch state'],
     ];
 
     /** Machine state words => ZKTeco state code. */
@@ -80,7 +82,7 @@ class ScanLogImport
      *
      * @param  Collection<int, list<mixed>>  $rows
      * @param  array{columns: array<string, int>, firstRow: int}  $layout
-     * @return array{layout:string, rows: list<ImportRow>, errors: list<array{row:int, message:string}>, scans:int, known_scans:int, unused_scans:int}
+     * @return array{layout:string, rows: list<ImportRow>, errors: list<array{row:int, message:string}>, scans:int, known_scans:int, unused_scans:int, duplicate_scans:int}
      */
     public function analyze(Collection $rows, array $layout): array
     {
@@ -94,7 +96,7 @@ class ScanLogImport
 
         /** @var array<string, array{first:int, count:int}> $unknown key => first row, number of scans */
         $unknown = [];
-        /** @var array<string, array{employee: Employee, date: string, firstRow: int, rows: list<int>, scans: array<string, ?int>}> $days */
+        /** @var array<string, array{employee: Employee, date: string, firstRow: int, rows: list<int>, scans: array<string, array{state: ?int, source: string}>}> $days */
         $days = [];
 
         foreach ($rows as $rowNo => $cells) {
@@ -137,7 +139,7 @@ class ScanLogImport
             $days[$dayKey] ??= ['employee' => $employee, 'date' => $date, 'firstRow' => $rowNo, 'rows' => [], 'scans' => []];
             $days[$dayKey]['rows'][] = $rowNo;
             // Keyed by time, so the same scan twice in one file counts once.
-            $days[$dayKey]['scans'][$at->format('Y-m-d H:i:s')] ??= $this->state($cells[$c['state'] ?? -1] ?? null);
+            $days[$dayKey]['scans'][$at->format('Y-m-d H:i:s')] ??= ['state' => $this->state($cells[$c['state'] ?? -1] ?? null), 'source' => 'import'];
         }
 
         foreach ($unknown as $key => $u) {
@@ -147,30 +149,27 @@ class ScanLogImport
         }
 
         $stored = $this->storedScans($days);
-        $result = ['layout' => 'scans', 'rows' => [], 'errors' => $errors, 'scans' => $scans, 'known_scans' => 0, 'unused_scans' => 0];
-        $window = (int) config('hris.scan_duplicate_minutes');
+        $result = ['layout' => 'scans', 'rows' => [], 'errors' => $errors, 'scans' => $scans, 'known_scans' => 0, 'unused_scans' => 0, 'duplicate_scans' => 0];
 
         foreach ($days as $dayKey => $day) {
             $employee = $day['employee'];
             $date = CarbonImmutable::parse($day['date']);
             $label = $employee->employee_number;
 
+            // Scans saved earlier (by an earlier upload or by clock in/out in the app) count too.
             $already = $stored[$dayKey] ?? [];
             $new = array_diff_key($day['scans'], $already);
-            $all = array_keys($day['scans'] + $already);
-            sort($all);
-            $firstAt = reset($all);
-            $lastAt = end($all);
-            if ($firstAt === false || $lastAt === false) {
+            $all = $already + $day['scans'];
+            $pair = PunchPairing::pair($all);
+            if ($pair === null) {
                 continue;   // can't happen: every day has at least one scan
             }
-            $first = CarbonImmutable::parse($firstAt);
-            $last = CarbonImmutable::parse($lastAt);
+            $latest = array_reduce(array_keys($day['scans']), fn (?string $max, string $t) => $max === null || $t > $max ? $t : $max);
 
             $error = match (true) {
                 $date->lt($employee->join_date) => "{$label} on {$day['date']} is before the join date (".$employee->join_date->toDateString().').',
                 $employee->end_date && $date->gt($employee->end_date) => "{$label} on {$day['date']} is after the last working day (".$employee->end_date->toDateString().').',
-                $last->isFuture() => "{$label} has a scan on {$day['date']} that is later than now.",
+                $latest !== null && CarbonImmutable::parse($latest)->isFuture() => "{$label} has a scan on {$day['date']} that is later than now.",
                 default => null,
             };
 
@@ -181,21 +180,19 @@ class ScanLogImport
                 continue;
             }
 
-            // Scans right after the first one are double taps, not a clock out.
-            $out = $first->diffInMinutes($last) >= $window ? $last : null;
-
-            $result['known_scans'] += count($day['rows']) - count($new);
-            $result['unused_scans'] += count($all) - ($out ? 2 : 1);
+            $result['duplicate_scans'] += count($day['rows']) - count($day['scans']);   // same line twice in the file
+            $result['known_scans'] += count($day['scans']) - count($new);                 // saved by an earlier upload
+            $result['unused_scans'] += count($all) - ($pair['out'] ? 2 : 1);
             $result['rows'][] = [
                 'row' => $day['firstRow'],
                 'employee_id' => $employee->id,
                 'employee_number' => $employee->employee_number,
                 'date' => $day['date'],
-                'clock_in' => $first->format('H:i:s'),
-                'clock_out' => $out?->format('H:i:s'),
+                'clock_in' => substr($pair['in'], 11),
+                'clock_out' => $pair['out'] ? substr($pair['out'], 11) : null,
                 'replaces' => false,
                 'scan_count' => count($all),
-                'punches' => array_map(fn (string $at, ?int $state) => ['at' => $at, 'state' => $state], array_keys($new), array_values($new)),
+                'punches' => array_map(fn (string $at, array $p) => ['at' => $at, 'state' => $p['state']], array_keys($new), array_values($new)),
             ];
         }
 
@@ -209,7 +206,7 @@ class ScanLogImport
      * Scans already in the database for the employees and days in this file.
      *
      * @param  array<string, array{employee: Employee, date: string}>  $days
-     * @return array<string, array<string, ?int>> "employee_id|date" => [time => state]
+     * @return array<string, array<string, array{state: ?int, source: string}>> "employee_id|date" => [time => scan]
      */
     private function storedScans(array $days): array
     {
@@ -224,9 +221,10 @@ class ScanLogImport
             ->whereIn('employee_id', array_unique(array_map(fn (array $d) => $d['employee']->id, $days)))
             ->whereBetween('work_date', [min($dates), max($dates)])
             ->toBase()
-            ->get(['employee_id', 'work_date', 'punched_at', 'state'])
+            ->get(['employee_id', 'work_date', 'punched_at', 'state', 'source'])
             ->each(function (object $p) use (&$stored) {
-                $stored[$p->employee_id.'|'.$p->work_date][CarbonImmutable::parse($p->punched_at)->format('Y-m-d H:i:s')] = $p->state === null ? null : (int) $p->state;
+                $stored[$p->employee_id.'|'.substr((string) $p->work_date, 0, 10)][CarbonImmutable::parse($p->punched_at)->format('Y-m-d H:i:s')]
+                    = ['state' => $p->state === null ? null : (int) $p->state, 'source' => (string) $p->source];
             });
 
         return $stored;
@@ -238,11 +236,7 @@ class ScanLogImport
      */
     private function when(array $cells, array $c): ?CarbonImmutable
     {
-        if (isset($c['datetime'])) {
-            return $this->reader->parseDateTime($cells[$c['datetime']] ?? null);
-        }
-
-        $time = $cells[$c['time']] ?? null;
+        $time = $cells[$c['datetime'] ?? $c['time']] ?? null;
 
         // BioTime sometimes writes date and time together in the "Time" column.
         return $this->reader->parseDateTime($time)

@@ -29,8 +29,8 @@ class AttendanceExportController extends Controller
 
         $validator->after(function ($v) use ($request) {
             if ($v->errors()->isEmpty() && $request->filled(['from', 'to'])
-                && CarbonImmutable::parse($request->query('from'))->diffInDays(CarbonImmutable::parse($request->query('to'))) >= AttendanceSpreadsheet::MAX_EXPORT_DAYS) {
-                $v->errors()->add('to', 'An export can cover at most '.AttendanceSpreadsheet::MAX_EXPORT_DAYS.' days.');
+                && CarbonImmutable::parse($request->input('from'))->diffInDays(CarbonImmutable::parse($request->input('to'))) >= AttendanceSpreadsheet::MAX_EXPORT_DAYS) {
+                $v->errors()->add('to', 'An export can cover at most '.AttendanceSpreadsheet::MAX_EXPORT_DAYS.' days. Export longer periods month by month.');
             }
         });
 
