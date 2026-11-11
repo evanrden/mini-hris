@@ -3,14 +3,17 @@
 use App\Models\Attendance;
 use App\Models\Employee;
 use App\Services\AttendanceSpreadsheet;
+use App\Services\AttendanceStats;
 use Carbon\CarbonImmutable;
 use Flux\Flux;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
 use Livewire\Component;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\WithFileUploads;
 
 new #[Title('Attendance')] class extends Component {
@@ -79,27 +82,15 @@ new #[Title('Attendance')] class extends Component {
     #[Computed]
     public function stats(): array
     {
-        $rows = $this->attendances;
-
-        // Absent = people who were employed that day and have no attendance row.
-        // New joiners and people who already left are not counted as absent.
-        $absent = Employee::employedOn($this->day)
-            ->whereDoesntHave('attendances', fn ($q) => $q->where('date', $this->date))
-            ->count();
-
-        return [
-            'present' => $rows->count(),
-            'late' => $rows->filter->isLate()->count(),
-            'working' => $rows->whereNull('clock_out')->count(),
-            'absent' => $absent,
-        ];
+        // Same numbers as the dashboard: both come from AttendanceStats.
+        return app(AttendanceStats::class)->forDay($this->day);
     }
 
     private function chosenEmployee(): ?Employee
     {
         $this->validate(
-            ['employee_id' => ['required', Rule::exists('employees', 'id')->where('is_active', true)]],
-            ['employee_id.required' => 'Choose an employee first.', 'employee_id.exists' => 'This employee is not active.'],
+            ['employee_id' => ['required', 'integer', Rule::exists('employees', 'id')]],
+            ['employee_id.required' => 'Choose an employee first.', 'employee_id.exists' => 'Choose an employee from the list.'],
         );
 
         $employee = Employee::find($this->employee_id);
@@ -176,31 +167,59 @@ new #[Title('Attendance')] class extends Component {
     /** Step 1: check the uploaded file and show what would happen. Nothing is saved yet. */
     public function analyzeImport(AttendanceSpreadsheet $sheet): void
     {
-        $this->validate(
-            ['file' => ['required', 'file', 'max:5120', 'mimes:xlsx,csv,txt']],
-            ['file.mimes' => 'Upload an Excel (.xlsx) or CSV file.'],
-        );
+        try {
+            $this->validate(
+                ['file' => ['required', 'file', 'max:5120', 'mimes:xlsx,csv,txt']],
+                ['file.mimes' => 'Upload an Excel (.xlsx) or CSV file.'],
+            );
+        } catch (ValidationException $e) {
+            // A rejected upload is still personal data sitting on disk: remove it.
+            if ($this->file instanceof TemporaryUploadedFile) {
+                $this->file->delete();
+            }
+            $this->reset('file');
+            throw $e;
+        }
 
         $analysis = $sheet->analyze($this->file->getRealPath());
 
         $this->importResult = null;
         $this->preview = [
-            'name' => $this->file->getClientOriginalName(),
+            'name' => mb_scrub($this->file->getClientOriginalName()),
+            'hash' => $analysis['hash'],
             'new' => $analysis['new'],
             'replace' => $analysis['replace'],
             'errors' => $analysis['errors'],
+            'from' => $analysis['from'],
+            'to' => $analysis['to'],
             'sample' => array_slice($analysis['rows'], 0, 5),
         ];
+    }
+
+    /** How many rows the Save button will really write, given the "keep existing" choice. */
+    #[Computed]
+    public function rowsToSave(): int
+    {
+        return $this->preview ? $this->preview['new'] + ($this->skipExisting ? 0 : $this->preview['replace']) : 0;
     }
 
     /** Step 2: save. The file is checked again on the server, so the preview can't be tampered with. */
     public function confirmImport(AttendanceSpreadsheet $sheet): void
     {
-        if (! $this->file || ! $this->preview) {
+        if (! $this->preview) {
             return;
         }
 
-        $analysis = $sheet->analyze($this->file->getRealPath());
+        // The temporary upload can expire, and a file must be exactly the one that was previewed.
+        $path = $this->file?->getRealPath();
+        if (! $path || ! is_file($path) || hash_file('sha256', $path) !== $this->preview['hash']) {
+            $this->cancelImport();
+            $this->addError('file', 'The uploaded file is no longer available. Please upload it again.');
+
+            return;
+        }
+
+        $analysis = $sheet->analyze($path);
         $result = $sheet->commit($analysis['rows'], $this->skipExisting);
 
         $this->importResult = $result + ['errors' => count($analysis['errors'])];
@@ -219,8 +238,17 @@ new #[Title('Attendance')] class extends Component {
 
     public function cancelImport(): void
     {
-        $this->file?->delete();
-        $this->reset(['file', 'preview']);
+        if ($this->file instanceof TemporaryUploadedFile) {
+            $this->file->delete();
+        }
+        $this->reset(['file', 'preview', 'skipExisting']);
+    }
+
+    /** "Choose another file": also clear the result of an earlier import. */
+    public function restartImport(): void
+    {
+        $this->cancelImport();
+        $this->reset('importResult');
     }
 }; ?>
 
@@ -243,8 +271,8 @@ new #[Title('Attendance')] class extends Component {
             <flux:dropdown>
                 <flux:button icon="arrow-down-tray" icon:trailing="chevron-down">Export</flux:button>
                 <flux:menu>
-                    <flux:menu.item icon="calendar" :href="route('attendance.export', ['from' => $date, 'to' => $date])">This day</flux:menu.item>
-                    <flux:menu.item icon="calendar-days" :href="route('attendance.export', ['from' => $this->day->startOfMonth()->toDateString(), 'to' => $this->day->endOfMonth()->min(today())->toDateString()])">This month</flux:menu.item>
+                    <flux:menu.item icon="calendar" :href="route('attendance.export', ['from' => $date, 'to' => $date, 'date' => $date])">This day</flux:menu.item>
+                    <flux:menu.item icon="calendar-days" :href="route('attendance.export', ['from' => $this->day->startOfMonth()->toDateString(), 'to' => $this->day->endOfMonth()->min(today())->toDateString(), 'date' => $date])">This month</flux:menu.item>
                 </flux:menu>
             </flux:dropdown>
             <flux:button icon="arrow-up-tray" wire:click="openImport">Import</flux:button>
@@ -255,7 +283,7 @@ new #[Title('Attendance')] class extends Component {
         <flux:callout variant="danger" icon="exclamation-triangle" :heading="'Export failed: '.session('export_error')" />
     @endif
 
-    <div class="grid grid-cols-2 gap-3 md:grid-cols-4" wire:loading.class="opacity-50" wire:target="date">
+    <div class="grid grid-cols-2 gap-3 md:grid-cols-4" wire:loading.class="opacity-50" wire:loading.attr="aria-busy" wire:target="date">
         @foreach ([
             ['Present', $this->stats['present'], 'text-zinc-800 dark:text-white'],
             ['Late', $this->stats['late'], 'text-red-600 dark:text-red-400'],
@@ -286,7 +314,7 @@ new #[Title('Attendance')] class extends Component {
         </div>
     @endif
 
-    <div wire:loading.class="opacity-50" wire:target="date">
+    <div wire:loading.class="opacity-50" wire:loading.attr="aria-busy" wire:target="date">
         <flux:table>
             <flux:table.columns>
                 <flux:table.column>Employee</flux:table.column>
@@ -371,14 +399,43 @@ new #[Title('Attendance')] class extends Component {
                         @endif
                     </div>
 
+                    @if ($preview['sample'])
+                        <div class="text-sm">
+                            <div class="font-medium">
+                                Dates in this file:
+                                {{ \Carbon\CarbonImmutable::parse($preview['from'])->translatedFormat('d M Y') }}
+                                @if ($preview['from'] !== $preview['to'])
+                                    &ndash; {{ \Carbon\CarbonImmutable::parse($preview['to'])->translatedFormat('d M Y') }}
+                                @endif
+                            </div>
+                            <flux:text class="mt-1 text-xs">Check that these dates look right. Dates are read as day/month/year.</flux:text>
+                            <table class="mt-2 w-full text-left text-xs">
+                                <thead class="text-zinc-500">
+                                    <tr><th class="py-1 font-medium">Row</th><th class="font-medium">Employee</th><th class="font-medium">Date</th><th class="font-medium">In</th><th class="font-medium">Out</th></tr>
+                                </thead>
+                                <tbody class="tabular-nums">
+                                    @foreach ($preview['sample'] as $r)
+                                        <tr class="border-t border-zinc-100 dark:border-zinc-700">
+                                            <td class="py-1 text-zinc-500">{{ $r['row'] }}</td>
+                                            <td class="font-mono">{{ $r['employee_number'] }}</td>
+                                            <td>{{ \Carbon\CarbonImmutable::parse($r['date'])->translatedFormat('D, d M Y') }}</td>
+                                            <td>{{ $r['clock_in'] }}</td>
+                                            <td>{{ $r['clock_out'] ?? '–' }}</td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                    @endif
+
                     @if ($preview['replace'])
-                        <flux:checkbox wire:model="skipExisting" label="Keep existing records (don't replace the {{ $preview['replace'] }} that already exist)" />
+                        <flux:checkbox wire:model.live="skipExisting" label="Keep existing records (don't replace the {{ $preview['replace'] }} that already exist)" />
                     @endif
 
                     <div class="flex justify-end gap-2">
-                        <flux:button variant="ghost" wire:click="cancelImport">Choose another file</flux:button>
-                        <flux:button variant="primary" wire:click="confirmImport" :disabled="($preview['new'] + $preview['replace']) === 0">
-                            Save {{ $preview['new'] + $preview['replace'] }} rows
+                        <flux:button variant="ghost" wire:click="restartImport">Choose another file</flux:button>
+                        <flux:button variant="primary" wire:click="confirmImport" :disabled="$this->rowsToSave === 0" wire:loading.attr="disabled" wire:target="confirmImport">
+                            Save {{ $this->rowsToSave }} {{ $this->rowsToSave === 1 ? 'row' : 'rows' }}
                         </flux:button>
                     </div>
                 </div>

@@ -12,9 +12,14 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Support\Facades\DB;
 
 /**
+ * Employment is decided by dates only:
+ *  - employed on day D  = join_date <= D and (no end_date, or end_date >= D)
+ *  - current            = not past the last working day (includes new hires who start later)
+ *  - former             = last working day has passed
+ * There is no separate "active" switch that could disagree with the dates.
+ *
  * @property int $id
  * @property string $employee_number
  * @property string $name
@@ -27,11 +32,10 @@ use Illuminate\Support\Facades\DB;
  * @property CarbonImmutable|null $end_date
  * @property int $base_salary
  * @property string $ptkp_status
- * @property bool $is_active
  */
 #[Fillable([
     'employee_number', 'name', 'email', 'phone', 'department_id', 'position',
-    'employment_status', 'join_date', 'end_date', 'base_salary', 'ptkp_status', 'is_active',
+    'employment_status', 'join_date', 'end_date', 'base_salary', 'ptkp_status',
 ])]
 class Employee extends Model
 {
@@ -49,7 +53,6 @@ class Employee extends Model
             'join_date' => 'date',
             'end_date' => 'date',
             'base_salary' => 'integer',
-            'is_active' => 'boolean',
         ];
     }
 
@@ -66,8 +69,9 @@ class Employee extends Model
     }
 
     /**
-     * Search by name, employee number, email or position.
-     * % and _ are escaped so they are matched literally instead of acting as wildcards.
+     * Search by name, employee number, email or position, case-insensitive.
+     * Written in plain standard SQL so it works on SQLite, MySQL and PostgreSQL:
+     * "!" is the escape character, so % and _ typed by the user are matched literally.
      *
      * @param  Builder<Employee>  $query
      */
@@ -79,18 +83,18 @@ class Employee extends Model
             return;
         }
 
-        $like = '%'.addcslashes($term, '%_\\').'%';
+        $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower($term)).'%';
 
         $query->where(function (Builder $q) use ($like) {
             foreach (['name', 'employee_number', 'email', 'position'] as $column) {
-                $q->orWhereRaw("{$column} like ? escape '\\'", [$like]);
+                $q->orWhereRaw("lower({$column}) like ? escape '!'", [$like]);
             }
         });
     }
 
     /**
-     * Employees who are on the payroll on a given day: active, already joined,
-     * and not past their last working day. Used for the absent count and clock-in checks.
+     * Employees who were on the payroll on a given day (joined, not yet past their last day).
+     * Works for any date, so history stays correct after someone leaves.
      *
      * @param  Builder<Employee>  $query
      */
@@ -99,25 +103,59 @@ class Employee extends Model
     {
         $date = $day instanceof CarbonInterface ? $day->toDateString() : $day;
 
-        $query->where('is_active', true)
-            ->whereDate('join_date', '<=', $date)
+        $query->whereDate('join_date', '<=', $date)
             ->where(fn (Builder $q) => $q->whereNull('end_date')->orWhereDate('end_date', '>=', $date));
     }
 
-    /** Whether this employee could have worked on the given day. */
-    public function isEmployedOn(CarbonInterface $day): bool
+    /**
+     * Current employees: not past their last working day. Includes new hires whose first day
+     * is still ahead, so HR can prepare them.
+     *
+     * @param  Builder<Employee>  $query
+     */
+    #[Scope]
+    protected function current(Builder $query): void
     {
-        return $this->is_active
-            && $this->join_date->lte($day)
-            && (! $this->end_date || $this->end_date->gte($day));
+        $query->where(fn (Builder $q) => $q->whereNull('end_date')->orWhereDate('end_date', '>=', today()->toDateString()));
     }
 
-    /** Next free number in the EMP-0001 format (numeric max, so EMP-10000 follows EMP-9999). */
+    /** @param  Builder<Employee>  $query */
+    #[Scope]
+    protected function former(Builder $query): void
+    {
+        $query->whereNotNull('end_date')->whereDate('end_date', '<', today()->toDateString());
+    }
+
+    /** Whether this employee was on the payroll on the given day. */
+    public function isEmployedOn(CarbonInterface $day): bool
+    {
+        return $this->join_date->lte($day)
+            && (! $this->end_date || $this->end_date->gte($day->startOfDay()));
+    }
+
+    /** Not past the last working day (a new hire who starts next week counts as current). */
+    public function isCurrent(): bool
+    {
+        return ! $this->end_date || $this->end_date->gte(today());
+    }
+
+    /** Hired, but the first day hasn't come yet. */
+    public function startsLater(): bool
+    {
+        return $this->join_date->gt(today());
+    }
+
+    /**
+     * Next free number in the EMP-0001 format. Done in PHP rather than with a SQL CAST,
+     * because CAST(... AS INTEGER) is not valid on MySQL and fails on PostgreSQL for "EMP-12A".
+     */
     public static function nextNumber(): string
     {
-        $max = (int) static::query()
+        $max = static::query()
             ->where('employee_number', 'like', 'EMP-%')
-            ->max(DB::raw('CAST(substr(employee_number, 5) AS INTEGER)'));
+            ->pluck('employee_number')
+            ->map(fn (string $n) => preg_match('/^EMP-(\d+)$/', $n, $m) ? (int) $m[1] : 0)
+            ->max() ?? 0;
 
         return sprintf('EMP-%04d', $max + 1);
     }

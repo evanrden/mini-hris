@@ -91,7 +91,7 @@ class EmployeeManagementTest extends TestCase
             ->set('email', 'taken@mini-hris.test')
             ->set('phone', '12345')
             ->set('base_salary', '-5')
-            ->set('join_date', now()->addYear()->toDateString())
+            ->set('join_date', now()->addYears(2)->toDateString())   // new hires may start up to a year ahead, not more
             ->call('save')
             ->assertHasErrors(['name', 'email', 'phone', 'department_id', 'base_salary', 'join_date']);
     }

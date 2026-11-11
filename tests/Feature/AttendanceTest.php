@@ -106,9 +106,9 @@ class AttendanceTest extends TestCase
     public function test_page_shows_the_day_and_counts(): void
     {
         $this->travelTo(today()->setTime(10, 0));
-        $onTime = Employee::factory()->create(['name' => 'Rina Pratiwi', 'is_active' => true]);
-        $late = Employee::factory()->create(['name' => 'Agus Salim', 'is_active' => true]);
-        Employee::factory()->create(['is_active' => true]);   // absent
+        $onTime = Employee::factory()->create(['name' => 'Rina Pratiwi']);
+        $late = Employee::factory()->create(['name' => 'Agus Salim']);
+        Employee::factory()->create();   // absent
 
         Attendance::factory()->create(['employee_id' => $onTime->id, 'clock_in' => today()->setTime(7, 45), 'clock_out' => null]);
         Attendance::factory()->create(['employee_id' => $late->id, 'clock_in' => today()->setTime(8, 30), 'clock_out' => null]);
@@ -123,7 +123,7 @@ class AttendanceTest extends TestCase
 
     public function test_seeder_fills_several_days_and_can_run_twice(): void
     {
-        Employee::factory()->count(5)->create(['is_active' => true]);
+        Employee::factory()->count(5)->create();
 
         $this->seed(AttendanceSeeder::class);
         $this->seed(AttendanceSeeder::class);   // must not hit the unique rule

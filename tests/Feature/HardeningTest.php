@@ -153,9 +153,12 @@ class HardeningTest extends TestCase
             ->call('delete');
 
         $e->refresh();
-        $this->assertFalse($e->is_active);
-        $this->assertSame(today()->toDateString(), $e->end_date->toDateString());
+        $this->assertSame(today()->toDateString(), $e->end_date->toDateString(), 'today becomes the last working day');
+        $this->assertTrue($e->isCurrent(), 'still employed until the end of today');
         $this->assertSame(1, $e->attendances()->count(), 'history must be kept');
+
+        $this->travel(1)->days();
+        $this->assertFalse($e->fresh()->isCurrent());
     }
 
     public function test_an_employee_without_history_can_still_be_deleted(): void
@@ -167,7 +170,7 @@ class HardeningTest extends TestCase
         $this->assertModelMissing($e);
     }
 
-    public function test_a_past_last_working_day_makes_the_employee_inactive(): void
+    public function test_a_past_last_working_day_makes_the_employee_a_former_employee(): void
     {
         $e = Employee::factory()->create(['join_date' => '2024-01-01']);
 
@@ -177,7 +180,8 @@ class HardeningTest extends TestCase
             ->call('save')
             ->assertHasNoErrors();
 
-        $this->assertFalse($e->fresh()->is_active);
+        $this->assertFalse($e->fresh()->isCurrent());
+        $this->assertSame(0, Employee::employedOn(today())->count());
     }
 
     public function test_last_working_day_cannot_be_before_join_date(): void
@@ -188,14 +192,14 @@ class HardeningTest extends TestCase
             ->assertHasErrors('end_date');
     }
 
-    public function test_inactive_employees_are_hidden_unless_asked_for(): void
+    public function test_former_employees_are_hidden_unless_asked_for(): void
     {
         Employee::factory()->create(['name' => 'Still Here']);
         Employee::factory()->left()->create(['name' => 'Already Left']);
 
         Livewire::test('pages::employees.index')
             ->assertSee('Still Here')->assertDontSee('Already Left')
-            ->set('showInactive', true)
+            ->set('showFormer', true)
             ->assertSee('Already Left');
     }
 
@@ -246,11 +250,11 @@ class HardeningTest extends TestCase
 
     public function test_people_who_are_not_employed_today_cannot_clock_in(): void
     {
-        $inactive = Employee::factory()->create(['is_active' => false]);
+        $former = Employee::factory()->left()->create();
         $notYet = Employee::factory()->create(['join_date' => today()->addWeek()]);
         $left = Employee::factory()->create(['join_date' => '2024-01-01', 'end_date' => today()->subDay()]);
 
-        foreach ([$inactive, $notYet, $left] as $e) {
+        foreach ([$former, $notYet, $left] as $e) {
             Livewire::test('pages::attendance.index')->set('employee_id', (string) $e->id)->call('clockIn')->assertHasErrors('employee_id');
         }
 
@@ -265,9 +269,9 @@ class HardeningTest extends TestCase
         Employee::factory()->create(['join_date' => '2024-01-01']);                             // employed, absent
         Employee::factory()->create(['join_date' => today()->subDay()]);                        // joined after that day
         Employee::factory()->left(today()->subDays(10)->toDateString())->create();              // left before that day
-        Employee::factory()->create(['join_date' => '2024-01-01', 'is_active' => false]);       // inactive
+        Employee::factory()->create(['join_date' => '2024-01-01', 'end_date' => today()->subDays(3)]);   // left later: still absent that day
 
-        Livewire::test('pages::attendance.index')->set('date', $day)->assertSet('stats.absent', 1);
+        Livewire::test('pages::attendance.index')->set('date', $day)->assertSet('stats.absent', 2);
     }
 
     public function test_a_clock_in_that_already_exists_does_not_crash(): void

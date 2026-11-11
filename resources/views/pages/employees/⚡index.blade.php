@@ -3,6 +3,8 @@
 use App\Models\Department;
 use App\Models\Employee;
 use Flux\Flux;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
@@ -24,7 +26,7 @@ new #[Title('Employees')] class extends Component {
     #[Url] public string $search = '';
     #[Url] public string $department = '';
     #[Url] public string $status = '';
-    #[Url] public bool $showInactive = false;
+    #[Url] public bool $showFormer = false;
     public string $sortBy = 'employee_number';
     public string $sortDirection = 'asc';
 
@@ -43,13 +45,12 @@ new #[Title('Employees')] class extends Component {
     public string $end_date = '';
     public string $base_salary = '';
     public string $ptkp_status = 'TK/0';
-    public bool $is_active = true;
 
     #[Locked] public ?int $deletingId = null;
 
     public function updated(string $property): void
     {
-        if (in_array($property, ['search', 'department', 'status', 'showInactive'])) {
+        if (in_array($property, ['search', 'department', 'status', 'showFormer'])) {
             $this->resetPage();
         }
     }
@@ -78,7 +79,7 @@ new #[Title('Employees')] class extends Component {
             ->with('department')
             ->withCount('attendances')
             ->search(mb_substr($this->search, 0, 100))
-            ->when(! $this->showInactive, fn ($q) => $q->where('is_active', true))
+            ->when(! $this->showFormer, fn ($q) => $q->current())
             ->when($this->department, fn ($q) => $q->where('department_id', $this->department))
             ->when($this->status && array_key_exists($this->status, Employee::STATUSES), fn ($q) => $q->where('employment_status', $this->status))
             ->orderBy($sortBy, $direction)
@@ -122,7 +123,6 @@ new #[Title('Employees')] class extends Component {
         $this->end_date = (string) $e->end_date?->toDateString();
         $this->base_salary = (string) $e->base_salary;
         $this->ptkp_status = $e->ptkp_status;
-        $this->is_active = $e->is_active;
 
         Flux::modal('employee-form')->show();
     }
@@ -144,12 +144,13 @@ new #[Title('Employees')] class extends Component {
             'department_id' => ['required', 'exists:departments,id'],
             'position' => ['required', 'string', 'max:100', self::NO_FORMULA],
             'employment_status' => ['required', Rule::in(array_keys(Employee::STATUSES))],
-            'join_date' => ['required', 'date', 'before_or_equal:today'],
-            'end_date' => ['nullable', 'date', 'after_or_equal:join_date'],
+            // A new hire can be entered before their first day (up to a year ahead).
+            'join_date' => ['required', 'date', 'before_or_equal:'.today()->addYear()->toDateString(), $this->mustCoverAttendance('first')],
+            'end_date' => ['nullable', 'date', 'after_or_equal:join_date', $this->mustCoverAttendance('last')],
             'base_salary' => ['required', 'integer', 'min:0', 'max:1000000000'],
             'ptkp_status' => ['required', Rule::in(Employee::PTKP)],
-            'is_active' => ['boolean'],
         ], [
+            'join_date.before_or_equal' => 'The join date can be at most one year ahead.',
             'phone.regex' => 'Use an Indonesian mobile number, e.g. 081234567890 or +6281234567890.',
             'employee_number.regex' => 'Use letters, numbers and dashes only, e.g. EMP-0042.',
             'name.not_regex' => 'The name cannot start with = + - or @.',
@@ -160,16 +161,36 @@ new #[Title('Employees')] class extends Component {
         $validated['phone'] = $validated['phone'] ?: null;
         $validated['end_date'] = $validated['end_date'] ?: null;
 
-        // Someone whose last working day has passed is no longer active.
-        if ($validated['end_date'] && $validated['end_date'] < today()->toDateString()) {
-            $validated['is_active'] = false;
-        }
-
+        // No "active" switch: the last working day alone decides whether someone still works
+        // here. Clearing it re-activates them.
         Employee::updateOrCreate(['id' => $this->editingId], $validated);
 
         Flux::modal('employee-form')->close();
         Flux::toast(variant: 'success', text: $this->editingId ? 'Employee updated.' : 'Employee added.');
         $this->resetForm();
+    }
+
+    /**
+     * The employment period must still cover the attendance already recorded, so editing the
+     * join date or last working day can't leave days outside it.
+     *
+     * @param  'first'|'last'  $edge
+     */
+    private function mustCoverAttendance(string $edge): Closure
+    {
+        return function (string $attribute, mixed $value, Closure $fail) use ($edge) {
+            if (! $this->editingId || ! $value) {
+                return;
+            }
+
+            $query = \App\Models\Attendance::where('employee_id', $this->editingId);
+            $date = $edge === 'first' ? $query->min('date') : $query->max('date');
+
+            if ($date && ($edge === 'first' ? $value > $date : $value < $date)) {
+                $fail(($edge === 'first' ? 'The join date' : 'The last working day').' must cover the attendance already recorded ('
+                    .($edge === 'first' ? 'first' : 'last').' day: '.\Carbon\CarbonImmutable::parse($date)->format('d M Y').').');
+            }
+        };
     }
 
     /** 0812..., 62812... and +62812... all become 0812... */
@@ -194,7 +215,11 @@ new #[Title('Employees')] class extends Component {
 
     /**
      * Employees with attendance history are never deleted (payroll, tax and audits need it).
-     * They are deactivated with today as their last working day instead.
+     * Their last working day is set to today instead (an earlier one is kept).
+     *
+     * The history check runs again inside the transaction, and the database itself refuses to
+     * delete an employee who has attendance (restrict foreign key). So a clock-in that happens
+     * after the confirm dialog opened can't be lost.
      */
     public function delete(): void
     {
@@ -203,16 +228,22 @@ new #[Title('Employees')] class extends Component {
             return;
         }
 
-        if ($employee->attendances_count > 0) {
-            $employee->update([
-                'is_active' => false,
-                'end_date' => $employee->end_date ?? today()->toDateString(),
-            ]);
-            Flux::toast(variant: 'success', text: "{$employee->name} was deactivated. Their history is kept.");
-        } else {
-            $employee->delete();
-            Flux::toast(variant: 'success', text: 'Employee deleted.');
-        }
+        $deleted = DB::transaction(function () use ($employee) {
+            if (! $employee->attendances()->exists()) {
+                try {
+                    return (bool) $employee->delete();
+                } catch (QueryException) {
+                    // attendance was added in the meantime: fall through to deactivate
+                }
+            }
+
+            $endDate = $employee->end_date && $employee->end_date->lt(today()) ? $employee->end_date : today();
+            $employee->update(['end_date' => $endDate->toDateString()]);
+
+            return false;
+        });
+
+        Flux::toast(variant: 'success', text: $deleted ? 'Employee deleted.' : "{$employee->name}'s last working day is set. Their history is kept.");
 
         $this->deletingId = null;
         Flux::modal('confirm-delete')->close();
@@ -229,7 +260,7 @@ new #[Title('Employees')] class extends Component {
     {
         $this->reset([
             'editingId', 'employee_number', 'name', 'email', 'phone', 'department_id', 'position',
-            'employment_status', 'join_date', 'end_date', 'base_salary', 'ptkp_status', 'is_active',
+            'employment_status', 'join_date', 'end_date', 'base_salary', 'ptkp_status',
         ]);
         $this->resetValidation();
     }
@@ -239,7 +270,7 @@ new #[Title('Employees')] class extends Component {
     <div class="flex flex-wrap items-end justify-between gap-4">
         <div>
             <flux:heading size="xl" level="1">Employees</flux:heading>
-            <flux:text class="mt-1">{{ $this->employees->total() }} {{ $showInactive ? 'employees' : 'active employees' }} found</flux:text>
+            <flux:text class="mt-1">{{ $this->employees->total() }} {{ $showFormer ? 'employees' : 'current employees' }} found</flux:text>
         </div>
         <flux:button variant="primary" icon="plus" wire:click="create">Add employee</flux:button>
     </div>
@@ -262,9 +293,9 @@ new #[Title('Employees')] class extends Component {
         </flux:select>
     </div>
 
-    <flux:switch wire:model.live="showInactive" label="Show inactive employees" align="left" />
+    <flux:switch wire:model.live="showFormer" label="Show former employees" align="left" />
 
-    <div wire:loading.class="opacity-50" wire:target="search,department,status,showInactive,sort,gotoPage,nextPage,previousPage">
+    <div wire:loading.class="opacity-50" wire:loading.attr="aria-busy" wire:target="search,department,status,showFormer,sort,gotoPage,nextPage,previousPage">
         <flux:table :paginate="$this->employees">
             <flux:table.columns>
                 <flux:table.column sortable :sorted="$sortBy === 'employee_number'" :direction="$sortDirection" wire:click="sort('employee_number')">No.</flux:table.column>
@@ -291,15 +322,21 @@ new #[Title('Employees')] class extends Component {
                             <flux:badge size="sm" inset="top bottom" :color="match ($e->employment_status) { 'permanent' => 'green', 'contract' => 'blue', default => 'amber' }">
                                 {{ \App\Models\Employee::STATUSES[$e->employment_status] }}
                             </flux:badge>
-                            @unless ($e->is_active)
-                                <flux:badge size="sm" inset="top bottom" color="zinc">Left {{ $e->end_date?->format('M Y') }}</flux:badge>
-                            @endunless
+                            @if (! $e->isCurrent())
+                                <flux:badge size="sm" inset="top bottom" color="zinc">Left {{ $e->end_date->format('M Y') }}</flux:badge>
+                            @elseif ($e->startsLater())
+                                <flux:badge size="sm" inset="top bottom" color="sky">Starts {{ $e->join_date->format('d M') }}</flux:badge>
+                            @elseif ($e->end_date)
+                                <flux:badge size="sm" inset="top bottom" color="amber">Leaving {{ $e->end_date->format('d M') }}</flux:badge>
+                            @endif
                         </flux:table.cell>
                         <flux:table.cell class="hidden md:table-cell">{{ $e->join_date->format('d M Y') }}</flux:table.cell>
                         <flux:table.cell align="end" class="tabular-nums">Rp {{ number_format($e->base_salary, 0, ',', '.') }}</flux:table.cell>
                         <flux:table.cell align="end">
                             <flux:button size="sm" variant="ghost" icon="pencil-square" wire:click="edit({{ $e->id }})" aria-label="Edit {{ $e->name }}" />
-                            <flux:button size="sm" variant="ghost" icon="trash" wire:click="confirmDelete({{ $e->id }})" aria-label="Remove {{ $e->name }}" />
+                            @if ($e->isCurrent() || ! $e->attendances_count)
+                                <flux:button size="sm" variant="ghost" icon="trash" wire:click="confirmDelete({{ $e->id }})" aria-label="Remove {{ $e->name }}" />
+                            @endif
                         </flux:table.cell>
                     </flux:table.row>
                 @empty
@@ -339,7 +376,7 @@ new #[Title('Employees')] class extends Component {
                 <flux:input wire:model="base_salary" type="number" min="0" step="1000" label="Base salary (Rp per month)" />
 
                 <flux:input wire:model="join_date" type="date" label="Join date" />
-                <flux:input wire:model="end_date" type="date" label="Last working day" description="Leave empty while still employed" />
+                <flux:input wire:model="end_date" type="date" label="Last working day" description="Leave empty while employed. Clear it to re-activate someone." />
 
                 <flux:select wire:model="ptkp_status" label="PTKP tax status" description="Used for PPh 21 later">
                     @foreach (\App\Models\Employee::PTKP as $p)
@@ -347,8 +384,6 @@ new #[Title('Employees')] class extends Component {
                     @endforeach
                 </flux:select>
             </div>
-
-            <flux:switch wire:model="is_active" label="Active employee" />
 
             <div class="flex justify-end gap-2">
                 <flux:modal.close>
@@ -367,7 +402,7 @@ new #[Title('Employees')] class extends Component {
                     <flux:heading size="lg">Deactivate {{ $this->deleting->name }}?</flux:heading>
                     <flux:text class="mt-2">
                         This employee has {{ $this->deleting->attendances_count }} attendance records, so they can't be deleted.
-                        They will be marked inactive with today as their last working day, and their history is kept for payroll and audits.
+                        Today becomes their last working day, and their history is kept for payroll and audits.
                     </flux:text>
                 </div>
             @else

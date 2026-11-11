@@ -11,10 +11,18 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class AttendanceExportController extends Controller
 {
-    /** Download attendance as Excel. ?from=YYYY-MM-DD&to=YYYY-MM-DD (defaults to today). */
+    /**
+     * Download attendance as Excel. ?from=YYYY-MM-DD&to=YYYY-MM-DD.
+     * Only one of them given = that single day; neither = today.
+     */
     public function export(Request $request, AttendanceSpreadsheet $sheet): BinaryFileResponse|RedirectResponse
     {
-        $validator = Validator::make($request->query(), [
+        $request->merge([
+            'from' => $request->query('from') ?: $request->query('to'),
+            'to' => $request->query('to') ?: $request->query('from'),
+        ]);
+
+        $validator = Validator::make($request->only(['from', 'to']), [
             'from' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'to' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today', 'after_or_equal:from'],
         ]);
@@ -27,12 +35,15 @@ class AttendanceExportController extends Controller
         });
 
         if ($validator->fails()) {
-            // Back to the attendance page, which shows the message as a toast.
-            return redirect()->route('attendance.index')->with('export_error', $validator->errors()->first());
+            // Back to the attendance page (same day as before), which shows the message.
+            $back = $request->query('date');
+
+            return redirect()->route('attendance.index', is_string($back) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $back) ? ['date' => $back] : [])
+                ->with('export_error', $validator->errors()->first());
         }
 
-        $from = CarbonImmutable::parse($request->query('from') ?? today()->toDateString());
-        $to = CarbonImmutable::parse($request->query('to') ?? $from->toDateString());
+        $from = CarbonImmutable::parse($request->input('from') ?? today()->toDateString());
+        $to = CarbonImmutable::parse($request->input('to') ?? $from->toDateString());
 
         $name = $from->isSameDay($to)
             ? 'attendance-'.$from->toDateString().'.xlsx'

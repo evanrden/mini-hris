@@ -1,8 +1,8 @@
 <?php
 
-use App\Models\Attendance;
 use App\Models\Department;
 use App\Models\Employee;
+use App\Services\AttendanceStats;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Title;
 use Livewire\Component;
@@ -11,21 +11,14 @@ new #[Title('Dashboard')] class extends Component {
     #[Computed]
     public function today(): array
     {
-        $rows = Attendance::where('date', today()->toDateString())->get();
-        $employed = Employee::employedOn(today())->count();
-
-        return [
-            'employed' => $employed,
-            'present' => $rows->count(),
-            'late' => $rows->filter->isLate()->count(),
-            'absent' => max(0, $employed - $rows->count()),
-        ];
+        // Same numbers as the attendance page: both come from AttendanceStats.
+        return app(AttendanceStats::class)->forDay(today());
     }
 
     #[Computed]
     public function headcount()
     {
-        return Department::withCount(['employees' => fn ($q) => $q->where('is_active', true)])
+        return Department::withCount(['employees' => fn ($q) => $q->current()])
             ->orderByDesc('employees_count')
             ->get();
     }
@@ -33,7 +26,7 @@ new #[Title('Dashboard')] class extends Component {
     #[Computed]
     public function byStatus(): array
     {
-        $counts = Employee::where('is_active', true)
+        $counts = Employee::current()
             ->selectRaw('employment_status, count(*) as total')
             ->groupBy('employment_status')
             ->pluck('total', 'employment_status');
@@ -44,22 +37,14 @@ new #[Title('Dashboard')] class extends Component {
     #[Computed]
     public function recentJoiners()
     {
-        return Employee::with('department')->where('is_active', true)->orderByDesc('join_date')->limit(5)->get();
+        return Employee::with('department')->current()->orderByDesc('join_date')->limit(5)->get();
     }
 
-    /** Most-late people over the last 30 days: useful for a supervisor's daily check. */
+    /** Most often late in the last 30 days (current employees only). */
     #[Computed]
     public function mostLate()
     {
-        return Attendance::with('employee')
-            ->whereBetween('date', [today()->subDays(30)->toDateString(), today()->toDateString()])
-            ->get()
-            ->filter->isLate()
-            ->groupBy('employee_id')
-            ->map(fn ($rows) => ['employee' => $rows->first()->employee, 'times' => $rows->count(), 'minutes' => $rows->sum(fn ($r) => $r->minutesLate())])
-            ->sortByDesc('times')
-            ->take(5)
-            ->values();
+        return app(AttendanceStats::class)->mostLate(30);
     }
 }; ?>
 
@@ -138,7 +123,7 @@ new #[Title('Dashboard')] class extends Component {
                             <span class="font-medium">{{ $e->name }}</span>
                             <span class="text-zinc-500">&middot; {{ $e->position }}, {{ $e->department->name }}</span>
                         </div>
-                        <span class="text-zinc-500">joined {{ $e->join_date->format('d M Y') }}</span>
+                        <span class="text-zinc-500">{{ $e->startsLater() ? 'starts' : 'joined' }} {{ $e->join_date->format('d M Y') }}</span>
                     </div>
                 @empty
                     <flux:text>No employees yet.</flux:text>

@@ -242,7 +242,7 @@ class AttendanceImportExportTest extends TestCase
     public function test_bad_rows_are_skipped_and_reported_with_row_numbers(): void
     {
         $this->employee('EMP-0001');
-        $this->employee('EMP-0002', ['is_active' => false]);
+        $this->employee('EMP-0002', ['end_date' => '2026-11-08']);
         $this->employee('EMP-0003', ['join_date' => '2026-11-01']);
         $this->employee('EMP-0004', ['end_date' => '2026-11-03']);
 
@@ -256,7 +256,7 @@ class AttendanceImportExportTest extends TestCase
             ['EMP-0001', '2026-12-01', '07:45', ''],        // row 7 future
             ['EMP-0001', '2026-11-09', '07:50', ''],        // row 8 duplicate of row 2
             ['', '2026-11-09', '07:50', ''],                // row 9 empty number
-            ['EMP-0002', '2026-11-09', '07:50', ''],        // row 10 inactive
+            ['EMP-0002', '2026-11-09', '07:50', ''],        // row 10 left the day before
             ['EMP-0003', '2026-10-30', '07:50', ''],        // row 11 before join date
             ['EMP-0004', '2026-11-05', '07:50', ''],        // row 12 after last working day
         ]);
@@ -268,7 +268,7 @@ class AttendanceImportExportTest extends TestCase
         $messages = array_column($result['errors'], 'message');
         $this->assertStringContainsString('EMP-0099 not found', $messages[0]);
         $this->assertStringContainsString('row 2', $messages[5]);
-        $this->assertStringContainsString('inactive', $messages[7]);
+        $this->assertStringContainsString('EMP-0002\'s last working day', $messages[7]);
         $this->assertStringContainsString('join date', $messages[8]);
         $this->assertStringContainsString('last working day', $messages[9]);
         $this->assertSame(1, Attendance::count());
