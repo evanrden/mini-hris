@@ -7,6 +7,7 @@ namespace App\Support;
  * as CATAPA does). The same rule is used for machine imports and for clock in/out in the app,
  * so a later upload can never undo what was recorded on the web.
  *
+ *  - a time HR typed in (day-per-row import, source "manual") wins over scans
  *  - clock in  = the first scan
  *  - clock out = the last scan, if it is a clock out made in the app, or if it is at least
  *                hris.min_work_minutes after the clock in. Otherwise there is no clock out yet
@@ -17,6 +18,11 @@ namespace App\Support;
 final class PunchPairing
 {
     public const SOURCE_WEB = 'web';
+
+    /** A time HR typed in (day-per-row import). It wins over scans, so a correction stays. */
+    public const SOURCE_MANUAL = 'manual';
+
+    public const STATE_IN = 0;
 
     public const STATE_OUT = 1;
 
@@ -31,11 +37,21 @@ final class PunchPairing
         }
 
         ksort($punches);
-        $times = array_keys($punches);
-        $in = $times[0];
-        $last = $times[count($times) - 1];
 
-        if ($last === $in) {
+        // HR's correction wins: its clock in, and its clock out when one was typed. Without a
+        // typed clock out, a later scan or app clock-out can still close the day.
+        $manual = array_filter($punches, fn (array $p) => $p['source'] === self::SOURCE_MANUAL);
+        $manualIn = array_key_first(array_filter($manual, fn (array $p) => $p['state'] !== self::STATE_OUT));
+        $manualOut = array_key_last(array_filter($manual, fn (array $p) => $p['state'] === self::STATE_OUT));
+
+        $in = (string) ($manualIn ?? array_key_first($punches));
+        if ($manualOut !== null && (string) $manualOut > $in) {
+            return ['in' => $in, 'out' => (string) $manualOut];
+        }
+
+        $last = (string) array_key_last($punches);
+
+        if ($last <= $in) {
             return ['in' => $in, 'out' => null];
         }
 

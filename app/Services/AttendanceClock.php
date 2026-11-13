@@ -57,18 +57,19 @@ class AttendanceClock
                 return ['not_clocked_in', null];
             }
 
+            // Clocked out in the app already, or HR typed a clock out for this day.
             $alreadyOut = $day->punches()
-                ->where('source', PunchPairing::SOURCE_WEB)
+                ->whereIn('source', [PunchPairing::SOURCE_WEB, PunchPairing::SOURCE_MANUAL])
                 ->where('state', PunchPairing::STATE_OUT)
                 ->exists();
             if ($alreadyOut) {
                 return ['already', $day];
             }
 
-            // A day entered before scans were kept (or typed in a day-per-row file) has no scans
-            // yet: save its clock in as one, so the pairing doesn't lose it.
-            if (! $day->punches()->exists()) {
-                $this->punch($day, $day->clock_in, 0, 'import');
+            // A clock in without a scan (a day entered before scans were kept) would be lost when
+            // the scans are paired: save it as a correction first.
+            if (! $day->punches()->where('punched_at', $day->clock_in->format('Y-m-d H:i:s'))->exists()) {
+                $this->punch($day, $day->clock_in, PunchPairing::STATE_IN, PunchPairing::SOURCE_MANUAL);
             }
 
             $this->punch($day, $now, PunchPairing::STATE_OUT);
@@ -103,10 +104,15 @@ class AttendanceClock
 
     private function punch(Attendance $day, \DateTimeInterface $at, int $state, string $source = PunchPairing::SOURCE_WEB): void
     {
-        // firstOrCreate: a machine scan in the very same second is kept as it is.
-        AttendancePunch::firstOrCreate(
-            ['employee_id' => $day->employee_id, 'punched_at' => $at->format('Y-m-d H:i:s')],
-            ['attendance_id' => $day->id, 'work_date' => $day->date->toDateString(), 'state' => $state, 'source' => $source],
-        );
+        $key = ['employee_id' => $day->employee_id, 'punched_at' => $at->format('Y-m-d H:i:s')];
+        $values = ['attendance_id' => $day->id, 'work_date' => $day->date->toDateString(), 'state' => $state, 'source' => $source];
+
+        // A clock out in the app (or a correction) is what the person meant, so it wins over a
+        // machine scan in the very same second. A clock in keeps the machine scan as it is.
+        if ($state === PunchPairing::STATE_OUT || $source === PunchPairing::SOURCE_MANUAL) {
+            AttendancePunch::updateOrCreate($key, $values);
+        } else {
+            AttendancePunch::firstOrCreate($key, $values);
+        }
     }
 }

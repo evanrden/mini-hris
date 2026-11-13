@@ -15,9 +15,15 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        // User::factory(10)->create();
+        // Demo data with known passwords: never on a real (production) install, unless it is
+        // a public demo (HRIS_DEMO=true).
+        if (app()->isProduction() && ! config('hris.demo')) {
+            $this->command?->warn('Skipped the demo data: this is production. Create logins with php artisan hris:user.');
 
-        // Local demo logins. The factory sets the password to "password".
+            return;
+        }
+
+        // Demo logins. The factory sets the password to "password".
         User::factory()->admin()->create([
             'name' => 'Evan Arden Goenawan',
             'email' => 'admin@mini-hris.test',

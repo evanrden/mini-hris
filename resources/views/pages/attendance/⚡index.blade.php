@@ -11,6 +11,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -19,7 +20,10 @@ use Livewire\WithFileUploads;
 use Livewire\WithPagination;
 
 new #[Title('Attendance')] class extends Component {
-    use WithFileUploads;
+    use WithFileUploads {
+        _startUpload as private startUploadFromTrait;
+        _finishUpload as private finishUploadFromTrait;
+    }
     use WithPagination;
 
     #[Url] public string $date = '';
@@ -34,6 +38,28 @@ new #[Title('Attendance')] class extends Component {
     public function mount(): void
     {
         $this->date = $this->normaliseDate($this->date);
+    }
+
+    /**
+     * File uploads are only for HR. Livewire's own upload steps check nothing, so without this a
+     * viewer (the public demo login) could store files of up to 5 MB on the server.
+     */
+    #[Renderless]
+    public function _startUpload($name, $fileInfo, $isMultiple)
+    {
+        $this->authorize('manage-hr');
+        $this->startUploadFromTrait($name, $fileInfo, $isMultiple);
+    }
+
+    public function _finishUpload($name, $tmpPath, $isMultiple, $append = true)
+    {
+        $this->authorize('manage-hr');
+        $this->finishUploadFromTrait($name, $tmpPath, $isMultiple, $append);
+    }
+
+    public function updatingFile(): void
+    {
+        $this->authorize('manage-hr');
     }
 
     /** The date comes from the URL, so it can be anything. Fall back to today if it's not a real past date. */
@@ -199,6 +225,7 @@ new #[Title('Attendance')] class extends Component {
             'known_scans' => $analysis['known_scans'],
             'unused_scans' => $analysis['unused_scans'],
             'duplicate_scans' => $analysis['duplicate_scans'],
+            'stored_scans' => $analysis['stored_scans'],
             // Only what the preview shows; the raw scans stay out of the page state.
             'sample' => array_map(fn (array $r) => array_diff_key($r, ['punches' => true]), array_slice($analysis['rows'], 0, 5)),
         ];
@@ -411,9 +438,9 @@ new #[Title('Attendance')] class extends Component {
                         <div class="font-medium">{{ $preview['name'] }}</div>
                         @if ($preview['layout'] === 'scans')
                             <flux:text class="mt-1 text-xs">
-                                Fingerprint log: {{ $preview['scans'] }} {{ $preview['scans'] === 1 ? 'scan' : 'scans' }} become {{ $preview['new'] + $preview['replace'] }} attendance {{ ($preview['new'] + $preview['replace']) === 1 ? 'day' : 'days' }}.
+                                Fingerprint log: {{ $preview['scans'] }} {{ $preview['scans'] === 1 ? 'scan' : 'scans' }} become {{ $preview['new'] + $preview['replace'] }} attendance {{ ($preview['new'] + $preview['replace']) === 1 ? 'day' : 'days' }}{{ $preview['stored_scans'] ? ', together with '.$preview['stored_scans'].' '.($preview['stored_scans'] === 1 ? 'scan' : 'scans').' already saved for those days (clock in/out in the app or an earlier upload)' : '' }}.
                                 @if ($preview['unused_scans'])
-                                    {{ $preview['unused_scans'] }} extra {{ $preview['unused_scans'] === 1 ? 'scan' : 'scans' }} (double taps, breaks) are kept as raw data.
+                                    {{ $preview['unused_scans'] }} {{ $preview['unused_scans'] === 1 ? 'scan is' : 'scans are' }} not the first or last of the day (double taps, breaks) and {{ $preview['unused_scans'] === 1 ? 'is' : 'are' }} kept as raw data.
                                 @endif
                                 @if ($preview['duplicate_scans'])
                                     {{ $preview['duplicate_scans'] }} repeated {{ $preview['duplicate_scans'] === 1 ? 'line' : 'lines' }} in the file counted once.
@@ -468,7 +495,7 @@ new #[Title('Attendance')] class extends Component {
                     @endif
 
                     @if ($preview['replace'])
-                        <flux:checkbox wire:model.live="skipExisting" label="Keep existing records (don't replace the {{ $preview['replace'] }} that already exist)" />
+                        <flux:checkbox wire:model.live="skipExisting" label="Keep existing records (don't change the times of the {{ $preview['replace'] }} that already exist; a machine file's scans are still saved as raw data)" />
                     @endif
 
                     <div class="flex justify-end gap-2">

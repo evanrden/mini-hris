@@ -4,7 +4,6 @@ namespace App\Models;
 
 use App\Support\WorkTime;
 use Carbon\CarbonImmutable;
-use Carbon\CarbonInterface;
 use Database\Factories\AttendanceFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Casts\Attribute;
@@ -64,12 +63,6 @@ class Attendance extends Model
     public function punches(): HasMany
     {
         return $this->hasMany(AttendancePunch::class)->orderBy('punched_at');
-    }
-
-    /** Office start time on this attendance's day, e.g. 2026-11-10 08:00. */
-    public function workStart(): CarbonInterface
-    {
-        return $this->date->setTimeFromTimeString(config('hris.work_start'));
     }
 
     /** Late = clocked in after start time + tolerance (rules in WorkTime). */

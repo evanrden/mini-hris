@@ -7,6 +7,7 @@ use Database\Factories\UserFactory;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -47,8 +48,21 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
-            'role' => Role::class,
         ];
+    }
+
+    /**
+     * The role as an enum. A value the app doesn't know (typed into the database by hand) means
+     * the least access instead of an error on every page for that person.
+     *
+     * @return Attribute<Role, Role|string>
+     */
+    protected function role(): Attribute
+    {
+        return Attribute::make(
+            get: fn (?string $value) => Role::tryFrom((string) $value) ?? Role::Viewer,
+            set: fn (Role|string $value) => $value instanceof Role ? $value->value : Role::from($value)->value,
+        );
     }
 
     /**

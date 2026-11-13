@@ -8,7 +8,6 @@ use App\Models\Department;
 use App\Models\Employee;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -107,9 +106,9 @@ class RolesTest extends TestCase
         Livewire::test('pages::attendance.index')->set('employee_id', (string) $e->id)->call('clockIn')->assertForbidden();
         Livewire::test('pages::attendance.index')->set('employee_id', (string) $e->id)->call('clockOut')->assertForbidden();
         Livewire::test('pages::attendance.index')->call('openImport')->assertForbidden();
-        Livewire::test('pages::attendance.index')
-            ->set('file', UploadedFile::fake()->createWithContent('a.csv', "Employee number,Date,Clock in\n{$e->employee_number},2026-11-09,07:45\n"))
-            ->call('analyzeImport')
+        Livewire::test('pages::attendance.index')->call('analyzeImport')->assertForbidden();
+        Livewire::test('pages::attendance.index')   // even uploading a file is refused
+            ->call('_startUpload', 'file', [['name' => 'a.csv', 'size' => 100, 'type' => 'text/csv']], false)
             ->assertForbidden();
 
         $this->assertSame(0, Attendance::count());

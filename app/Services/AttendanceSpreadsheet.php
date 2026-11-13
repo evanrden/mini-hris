@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Attendance;
 use App\Models\AttendancePunch;
 use App\Models\Employee;
+use App\Support\PunchPairing;
 use App\Support\WorkTime;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
@@ -149,12 +150,12 @@ class AttendanceSpreadsheet
      *
      * @return array{rows: list<ImportRow>,
      *               new:int, replace:int, errors:list<array{row:int, message:string}>, from:?string, to:?string, hash:?string,
-     *               layout:string, scans:int, known_scans:int, unused_scans:int, duplicate_scans:int}
+     *               layout:string, scans:int, known_scans:int, unused_scans:int, duplicate_scans:int, stored_scans:int}
      */
     public function analyze(string $path): array
     {
         $result = ['layout' => 'daily', 'rows' => [], 'new' => 0, 'replace' => 0, 'errors' => [], 'from' => null, 'to' => null, 'hash' => null,
-            'scans' => 0, 'known_scans' => 0, 'unused_scans' => 0, 'duplicate_scans' => 0];
+            'scans' => 0, 'known_scans' => 0, 'unused_scans' => 0, 'duplicate_scans' => 0, 'stored_scans' => 0];
 
         try {
             $result['hash'] = hash_file('sha256', $path) ?: null;
@@ -314,18 +315,43 @@ class AttendanceSpreadsheet
                     ->get(['employee_id', 'date'])
                     ->mapWithKeys(fn (object $a) => [$a->employee_id.'|'.substr((string) $a->date, 0, 10) => true]);
 
+                $now = now()->format('Y-m-d H:i:s');
                 $days = [];
                 $punches = [];
+                $typed = [];      // HR's day-per-row times, saved as corrections (source "manual")
+                $typedDays = [];
                 foreach ($chunk as $row) {
                     $exists = $existing->has($row['employee_id'].'|'.$row['date']);
                     $exists ? ($skipExisting ? $counts['skipped']++ : $counts['updated']++) : $counts['created']++;
 
+                    $clockIn = $this->stamp($row['date'], $row['clock_in']);
+                    $clockOut = $row['clock_out'] ? $this->stamp($row['date'], $row['clock_out']) : null;
                     $days[] = [
                         'employee_id' => $row['employee_id'],
                         'date' => $row['date'],
-                        'clock_in' => $this->stamp($row['date'], $row['clock_in']),
-                        'clock_out' => $row['clock_out'] ? $this->stamp($row['date'], $row['clock_out']) : null,
+                        'clock_in' => $clockIn,
+                        'clock_out' => $clockOut,
+                        'created_at' => $now,
+                        'updated_at' => $now,
                     ];
+
+                    // "Keep existing": the day keeps its times. A file's scans are still saved as raw
+                    // data (they are what the machine recorded); a typed row changes nothing.
+                    if (! array_key_exists('punches', $row) && ! ($exists && $skipExisting)) {
+                        // A typed day row is HR's correction. Saved as punches, so a clock out in
+                        // the app or a later machine upload can't quietly undo it.
+                        $typedDays[] = [$row['employee_id'], $row['date']];
+                        foreach (array_filter([PunchPairing::STATE_IN => $clockIn, PunchPairing::STATE_OUT => $clockOut]) as $state => $at) {
+                            $typed[] = [
+                                'employee_id' => $row['employee_id'],
+                                'work_date' => $row['date'],
+                                'punched_at' => $at,
+                                'state' => $state,
+                                'source' => PunchPairing::SOURCE_MANUAL,
+                                'is_used' => false,
+                            ];
+                        }
+                    }
 
                     foreach ($row['punches'] ?? [] as $p) {
                         $punches[] = [
@@ -339,8 +365,22 @@ class AttendanceSpreadsheet
                     }
                 }
 
-                // On a clash with an existing day: replace its times, or (keep existing) change nothing.
-                Attendance::upsert($days, ['employee_id', 'date'], $skipExisting ? ['employee_id'] : ['clock_in', 'clock_out', 'updated_at']);
+                // On a clash with an existing day: replace its times, or (keep existing) change nothing,
+                // not even updated_at (the query builder's upsert, unlike Eloquent's, doesn't add it).
+                DB::table('attendances')->upsert($days, ['employee_id', 'date'], $skipExisting ? ['employee_id'] : ['clock_in', 'clock_out', 'updated_at']);
+
+                if ($typedDays !== []) {
+                    // A new correction replaces the earlier one for that day.
+                    AttendancePunch::query()
+                        ->where('source', PunchPairing::SOURCE_MANUAL)
+                        ->where(function ($q) use ($typedDays) {
+                            foreach ($typedDays as [$employeeId, $date]) {
+                                $q->orWhere(fn ($w) => $w->where('employee_id', $employeeId)->where('work_date', $date));
+                            }
+                        })
+                        ->delete();
+                    AttendancePunch::upsert($typed, ['employee_id', 'punched_at'], ['work_date', 'state', 'source']);
+                }
 
                 foreach (array_chunk($punches, 500) as $batch) {
                     // analyze() already left out scans that were saved before; a scan saved in the

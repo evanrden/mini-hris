@@ -52,7 +52,7 @@
                 <div class="mt-6 grid gap-4 md:grid-cols-3">
                     @foreach ([
                         ['Employees', 'Departments, positions, PTKP tax status and employment status. Leavers get a last working day instead of being deleted, so their history stays for payroll and audits.'],
-                        ['Attendance', 'Clock in and out, late after 08:00 plus a set tolerance, days off never counted as absent, and a dashboard with who is late most often.'],
+                        ['Attendance', 'Clock in and out, late after '.config('hris.work_start').' plus a set tolerance, days off never counted as absent or late, and a dashboard with who is late most often.'],
                         ['Fingerprint machines', 'Reads ZKTeco attlog.dat, BioTime and Fingerspot exports. First scan is the clock in, last scan the clock out; double taps and raw scans are kept.'],
                         ['Excel import and export', 'A preview before anything is saved, a keep-existing option, Excel and CSV (also with ; and old ANSI files), and exports that can never contain spreadsheet formulas.'],
                         ['Roles', 'Admin, HR and a read-only viewer. Salaries are hidden from viewers, and every change is checked on the server, not just by hiding buttons.'],

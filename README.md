@@ -78,14 +78,17 @@ composer setup      # installs packages, creates .env and the SQLite database, s
 php artisan serve   # or open http://mini-hris.test with Herd
 ```
 
-Demo logins (all data is fake, made with an Indonesian name generator):
+Demo logins (all data is fake, made with an Indonesian name generator). Set `HRIS_DEMO=true` in
+`.env` to also show them on the home and login pages:
 
 | Role | Email | Password |
 |---|---|---|
 | Admin | `admin@mini-hris.test` | `password` |
 | Read-only viewer | `viewer@mini-hris.test` | `password` |
 
-Public sign-up is closed because HR creates the accounts. To add a user:
+On a real install (`APP_ENV=production`) the seeder skips these demo logins, so no known
+password ever reaches a live system. Public sign-up is closed because HR creates the accounts.
+To add a user, or change someone's role:
 
 ```bash
 php artisan hris:user dewi@company.co.id --name="Dewi Lestari" --role=hr   # asks for the password
@@ -102,7 +105,7 @@ HRIS_WORK_END=17:00
 HRIS_LATE_TOLERANCE=0
 HRIS_WORK_DAYS=1,2,3,4,5
 HRIS_MIN_WORK_MINUTES=60
-HRIS_DEMO=true
+HRIS_DEMO=false
 ```
 
 Run the checks with `composer ci:check` (or `php artisan test`).

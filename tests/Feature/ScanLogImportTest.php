@@ -285,7 +285,9 @@ class ScanLogImportTest extends TestCase
         $this->sheet()->import($this->file("Employee number,Date,Clock in,Clock out\nEMP-0001,2026-11-09,07:30,17:30\n", 'csv'));
 
         $this->assertSame('07:30', $this->day($e, '2026-11-09')->clock_in->format('H:i'));
-        $this->assertSame(0, AttendancePunch::where('is_used', true)->count());
+        // The typed times are saved as corrections and are the ones in use; the machine's are not.
+        $this->assertSame(0, AttendancePunch::where('source', 'import')->where('is_used', true)->count());
+        $this->assertSame(['manual', 'manual'], AttendancePunch::where('is_used', true)->pluck('source')->all());
     }
 
     // ----- employees' machine PIN -----
@@ -323,7 +325,7 @@ class ScanLogImportTest extends TestCase
             ->call('analyzeImport')
             ->assertHasNoErrors()
             ->assertSee('Fingerprint log: 3 scans become 1 attendance day.')
-            ->assertSee('1 extra scan')
+            ->assertSee('1 scan is not the first or last of the day')
             ->assertSee('07:45')
             ->call('confirmImport')
             ->assertSet('importResult.created', 1)

@@ -33,7 +33,7 @@ return [
 
     /*
     | Demo mode: show the demo logins on the home and login pages. Only for a demo with
-    | fake data, never for a real company.
+    | fake data, never for a real company. Off unless HRIS_DEMO=true.
     */
     'demo' => (bool) env('HRIS_DEMO', false),
 

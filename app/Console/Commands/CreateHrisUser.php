@@ -33,7 +33,7 @@ class CreateHrisUser extends Command
         $email = strtolower(trim((string) ($this->argument('email') ?? text('Work email', required: true))));
         $existing = User::where('email', $email)->first();
 
-        $role = $this->option('role') ?? select(
+        $role = $this->option('role') !== null ? strtolower(trim((string) $this->option('role'))) : select(
             'Role',
             collect(Role::cases())->mapWithKeys(fn (Role $r) => [$r->value => $r->label()])->all(),
             default: $existing?->role->value ?? Role::Hr->value,
@@ -46,8 +46,20 @@ class CreateHrisUser extends Command
         }
 
         if ($existing) {
-            $existing->update(['role' => $role]);
-            $this->info("{$existing->email} is now ".Role::from($role)->label().'.');
+            $lastAdmin = $existing->role === Role::Admin && $role !== Role::Admin->value
+                && User::where('role', Role::Admin->value)->count() === 1;
+            if ($lastAdmin) {
+                $this->error("{$existing->email} is the only admin. Make someone else admin first.");
+
+                return self::FAILURE;
+            }
+
+            $changes = ['role' => $role];
+            if (filled($this->option('name'))) {
+                $changes['name'] = trim((string) $this->option('name'));
+            }
+            $existing->update($changes);
+            $this->info("{$existing->email} ({$existing->name}) is now ".Role::from($role)->label().'. The password was not changed.');
 
             return self::SUCCESS;
         }

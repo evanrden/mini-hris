@@ -82,7 +82,7 @@ class ScanLogImport
      *
      * @param  Collection<int, list<mixed>>  $rows
      * @param  array{columns: array<string, int>, firstRow: int}  $layout
-     * @return array{layout:string, rows: list<ImportRow>, errors: list<array{row:int, message:string}>, scans:int, known_scans:int, unused_scans:int, duplicate_scans:int}
+     * @return array{layout:string, rows: list<ImportRow>, errors: list<array{row:int, message:string}>, scans:int, known_scans:int, unused_scans:int, duplicate_scans:int, stored_scans:int}
      */
     public function analyze(Collection $rows, array $layout): array
     {
@@ -149,7 +149,7 @@ class ScanLogImport
         }
 
         $stored = $this->storedScans($days);
-        $result = ['layout' => 'scans', 'rows' => [], 'errors' => $errors, 'scans' => $scans, 'known_scans' => 0, 'unused_scans' => 0, 'duplicate_scans' => 0];
+        $result = ['layout' => 'scans', 'rows' => [], 'errors' => $errors, 'scans' => $scans, 'known_scans' => 0, 'unused_scans' => 0, 'duplicate_scans' => 0, 'stored_scans' => 0];
 
         foreach ($days as $dayKey => $day) {
             $employee = $day['employee'];
@@ -183,6 +183,7 @@ class ScanLogImport
             $result['duplicate_scans'] += count($day['rows']) - count($day['scans']);   // same line twice in the file
             $result['known_scans'] += count($day['scans']) - count($new);                 // saved by an earlier upload
             $result['unused_scans'] += count($all) - ($pair['out'] ? 2 : 1);
+            $result['stored_scans'] += count($already);   // so the preview can explain the totals
             $result['rows'][] = [
                 'row' => $day['firstRow'],
                 'employee_id' => $employee->id,

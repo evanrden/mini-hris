@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use Carbon\CarbonInterface;
+use InvalidArgumentException;
 
 /**
  * The working-time rules in one place: which days are working days, who is late and by how
@@ -14,16 +15,37 @@ use Carbon\CarbonInterface;
  */
 final class WorkTime
 {
+    /** @var array<string, list<int>> parsed HRIS_WORK_DAYS, per raw value (the export asks per row) */
+    private static array $workDays = [];
+
     /**
-     * ISO weekday numbers that are working days (1 = Monday ... 7 = Sunday).
+     * ISO weekday numbers that are working days (1 = Monday ... 7 = Sunday). HRIS_WORK_DAYS is a
+     * list like "1,2,3,4,5" or a range like "1-6"; anything else in it is ignored.
      *
      * @return list<int>
      */
     public static function workDays(): array
     {
-        $days = array_map('intval', array_filter(explode(',', (string) config('hris.work_days', '1,2,3,4,5'))));
+        $raw = (string) config('hris.work_days', '1,2,3,4,5');
 
-        return array_values(array_intersect($days, [1, 2, 3, 4, 5, 6, 7])) ?: [1, 2, 3, 4, 5];
+        return self::$workDays[$raw] ??= self::parseWorkDays($raw);
+    }
+
+    /** @return list<int> */
+    private static function parseWorkDays(string $raw): array
+    {
+        $days = [];
+        foreach (explode(',', $raw) as $part) {
+            if (preg_match('/^\s*([1-7])\s*-\s*([1-7])\s*$/', $part, $m)) {
+                $days = [...$days, ...range((int) $m[1], (int) $m[2])];
+            } elseif (preg_match('/^\s*([1-7])\s*$/', $part, $m)) {
+                $days[] = (int) $m[1];
+            }
+        }
+        $days = array_values(array_unique($days));
+        sort($days);
+
+        return $days ?: [1, 2, 3, 4, 5];
     }
 
     /** Working day by the weekly pattern. Public holidays come with the holiday calendar. */
@@ -35,7 +57,22 @@ final class WorkTime
     }
 
     /**
-     * Minutes late, counted from the start time (not from the tolerance). 0 when on time.
+     * The office start time from HRIS_WORK_START as "HH:MM". A value that isn't a time stops
+     * with a clear message: silently treating it as "nobody is ever late" would be worse.
+     */
+    public static function startTime(): string
+    {
+        $raw = trim((string) config('hris.work_start'));
+        if (! preg_match('/^(\d{1,2})[:.](\d{2})(?:[:.]\d{2})?$/', $raw, $m) || (int) $m[1] > 23 || (int) $m[2] > 59) {
+            throw new InvalidArgumentException("HRIS_WORK_START must be a time like 08:00, not \"{$raw}\".");
+        }
+
+        return sprintf('%02d:%02d', $m[1], $m[2]);
+    }
+
+    /**
+     * Minutes late, counted from the start time (not from the tolerance). 0 when on time, and
+     * always 0 on a day off (overtime on a Sunday is not "late").
      * Compared per minute, so 08:00:30 still counts as 08:00: fingerprint machines and
      * payroll work in whole minutes.
      *
@@ -44,7 +81,11 @@ final class WorkTime
      */
     public static function lateMinutes(string $date, string $clockIn): int
     {
-        $start = strtotime($date.' '.config('hris.work_start'));
+        if (! self::isWorkingDay($date)) {
+            return 0;
+        }
+
+        $start = strtotime($date.' '.self::startTime());
         $in = strtotime(substr($clockIn, 0, 16));   // drop the seconds
         if ($start === false || $in === false) {
             return 0;
