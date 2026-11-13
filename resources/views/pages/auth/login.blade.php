@@ -61,5 +61,12 @@
                 {{ __('No account? Ask your HR administrator.') }}
             </div>
         @endif
+
+        @if (config('hris.demo'))
+            <div class="rounded-lg border border-zinc-200 p-3 text-center text-sm text-zinc-600 dark:border-zinc-700 dark:text-zinc-400" data-test="demo-logins">
+                Demo: <span class="font-mono">admin@mini-hris.test</span> (HR) or
+                <span class="font-mono">viewer@mini-hris.test</span> (read-only), password <span class="font-mono">password</span>
+            </div>
+        @endif
     </div>
 </x-layouts::auth>

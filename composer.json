@@ -1,11 +1,14 @@
 {
     "$schema": "https://getcomposer.org/schema.json",
-    "name": "laravel/livewire-starter-kit",
+    "name": "evanarden/mini-hris",
     "type": "project",
-    "description": "The official Laravel starter kit for Livewire.",
+    "description": "Mini HRIS: employees, attendance and fingerprint-machine import for Indonesian companies (Laravel + Livewire portfolio project).",
     "keywords": [
         "laravel",
-        "framework"
+        "livewire",
+        "hris",
+        "attendance",
+        "indonesia"
     ],
     "license": "MIT",
     "require": {
@@ -48,6 +51,7 @@
             "@php -r \"file_exists('.env') || copy('.env.example', '.env');\"",
             "@php artisan key:generate",
             "@php artisan migrate --force",
+            "@php artisan db:seed --force",
             "npm install",
             "npm run build"
         ],

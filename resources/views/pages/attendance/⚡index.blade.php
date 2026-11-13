@@ -111,6 +111,8 @@ new #[Title('Attendance')] class extends Component {
 
     public function clockIn(AttendanceClock $clock): void
     {
+        $this->authorize('manage-hr');
+
         if (! $employee = $this->chosenEmployee()) {
             return;
         }
@@ -132,6 +134,8 @@ new #[Title('Attendance')] class extends Component {
 
     public function clockOut(AttendanceClock $clock): void
     {
+        $this->authorize('manage-hr');
+
         if (! $employee = $this->chosenEmployee()) {
             return;
         }
@@ -151,6 +155,8 @@ new #[Title('Attendance')] class extends Component {
 
     public function openImport(): void
     {
+        $this->authorize('manage-hr');
+
         $this->reset(['file', 'preview', 'importResult', 'skipExisting']);
         $this->resetValidation();
         Flux::modal('import-attendance')->show();
@@ -159,6 +165,8 @@ new #[Title('Attendance')] class extends Component {
     /** Step 1: check the uploaded file and show what would happen. Nothing is saved yet. */
     public function analyzeImport(AttendanceSpreadsheet $sheet): void
     {
+        $this->authorize('manage-hr');
+
         try {
             $this->validate(
                 // Only the name is checked here; AttendanceSpreadsheet checks the real content
@@ -206,6 +214,8 @@ new #[Title('Attendance')] class extends Component {
     /** Step 2: save. The file is checked again on the server, so the preview can't be tampered with. */
     public function confirmImport(AttendanceSpreadsheet $sheet): void
     {
+        $this->authorize('manage-hr');
+
         if (! $this->preview) {
             return;
         }
@@ -278,7 +288,9 @@ new #[Title('Attendance')] class extends Component {
                     <flux:menu.item icon="calendar-days" :href="route('attendance.export', ['from' => $this->day->startOfMonth()->toDateString(), 'to' => $this->day->endOfMonth()->min(today())->toDateString(), 'date' => $date])">This month</flux:menu.item>
                 </flux:menu>
             </flux:dropdown>
-            <flux:button icon="arrow-up-tray" wire:click="openImport">Import</flux:button>
+            @can('manage-hr')
+                <flux:button icon="arrow-up-tray" wire:click="openImport">Import</flux:button>
+            @endcan
         </div>
     </div>
 
@@ -290,7 +302,7 @@ new #[Title('Attendance')] class extends Component {
         @foreach ([
             ['Present', $this->stats['present'], 'text-zinc-800 dark:text-white'],
             ['Late', $this->stats['late'], 'text-red-600 dark:text-red-400'],
-            ['Still working', $this->stats['working'], 'text-blue-600 dark:text-blue-400'],
+            [$this->isToday ? 'Still working' : 'No clock out', $this->stats['working'], 'text-blue-600 dark:text-blue-400'],
             [$this->stats['is_working_day'] ? 'Absent' : 'Absent (day off)', $this->stats['is_working_day'] ? $this->stats['absent'] : '–', 'text-zinc-500'],
         ] as [$label, $value, $color])
             <div class="rounded-xl border border-zinc-200 p-4 dark:border-zinc-700">
@@ -300,7 +312,7 @@ new #[Title('Attendance')] class extends Component {
         @endforeach
     </div>
 
-    @if ($this->isToday)
+    @if ($this->isToday && auth()->user()->can('manage-hr'))
         <div class="rounded-xl border border-zinc-200 p-4 dark:border-zinc-700">
             <div class="flex flex-wrap items-end gap-3">
                 <div class="min-w-64 flex-1">
@@ -363,6 +375,7 @@ new #[Title('Attendance')] class extends Component {
         </flux:table>
     </div>
 
+    @can('manage-hr')
     {{-- Import from Excel/CSV, e.g. a fingerprint machine export. Two steps: check, then save. --}}
     <flux:modal name="import-attendance" class="w-full max-w-xl" wire:close="cancelImport">
         <div class="space-y-5">
@@ -474,4 +487,5 @@ new #[Title('Attendance')] class extends Component {
             @endif
         </div>
     </flux:modal>
+    @endcan
 </section>

@@ -17,11 +17,14 @@ new #[Title('Departments')] class extends Component {
     #[Computed]
     public function departments()
     {
-        return Department::withCount('employees')->orderBy('name')->get();
+        // Current staff only, matching the employee list the number links to.
+        return Department::withCount(['employees' => fn ($q) => $q->current()])->orderBy('name')->get();
     }
 
     public function create(): void
     {
+        $this->authorize('manage-hr');
+
         $this->reset(['editingId', 'code', 'name']);
         $this->resetValidation();
         Flux::modal('department-form')->show();
@@ -29,6 +32,8 @@ new #[Title('Departments')] class extends Component {
 
     public function edit(int $id): void
     {
+        $this->authorize('manage-hr');
+
         $d = Department::findOrFail($id);
         $this->editingId = $d->id;
         $this->code = $d->code;
@@ -39,6 +44,8 @@ new #[Title('Departments')] class extends Component {
 
     public function save(): void
     {
+        $this->authorize('manage-hr');
+
         $this->code = strtoupper(trim($this->code));
         $this->name = trim($this->name);
 
@@ -58,6 +65,8 @@ new #[Title('Departments')] class extends Component {
 
     public function delete(int $id): void
     {
+        $this->authorize('manage-hr');
+
         $d = Department::withCount('employees')->findOrFail($id);
 
         // A department with people in it can't be deleted; move the employees first.
@@ -86,7 +95,9 @@ new #[Title('Departments')] class extends Component {
             <flux:heading size="xl" level="1">Departments</flux:heading>
             <flux:text class="mt-1">{{ $this->departments->count() }} departments</flux:text>
         </div>
-        <flux:button variant="primary" icon="plus" wire:click="create">Add department</flux:button>
+        @can('manage-hr')
+            <flux:button variant="primary" icon="plus" wire:click="create">Add department</flux:button>
+        @endcan
     </div>
 
     <flux:table>
@@ -105,8 +116,10 @@ new #[Title('Departments')] class extends Component {
                         <flux:link :href="route('employees.index', ['department' => $d->id])" wire:navigate>{{ $d->employees_count }}</flux:link>
                     </flux:table.cell>
                     <flux:table.cell align="end">
-                        <flux:button size="sm" variant="ghost" icon="pencil-square" wire:click="edit({{ $d->id }})" aria-label="Edit {{ $d->name }}" />
-                        <flux:button size="sm" variant="ghost" icon="trash" wire:click="delete({{ $d->id }})" wire:confirm="Delete {{ $d->name }}?" aria-label="Delete {{ $d->name }}" />
+                        @can('manage-hr')
+                            <flux:button size="sm" variant="ghost" icon="pencil-square" wire:click="edit({{ $d->id }})" aria-label="Edit {{ $d->name }}" />
+                            <flux:button size="sm" variant="ghost" icon="trash" wire:click="delete({{ $d->id }})" wire:confirm="Delete {{ $d->name }}?" aria-label="Delete {{ $d->name }}" />
+                        @endcan
                     </flux:table.cell>
                 </flux:table.row>
             @empty
@@ -117,6 +130,7 @@ new #[Title('Departments')] class extends Component {
         </flux:table.rows>
     </flux:table>
 
+    @can('manage-hr')
     <flux:modal name="department-form" class="w-full max-w-md">
         <form wire:submit="save" class="space-y-6">
             <flux:heading size="lg">{{ $editingId ? 'Edit department' : 'Add department' }}</flux:heading>
@@ -130,4 +144,5 @@ new #[Title('Departments')] class extends Component {
             </div>
         </form>
     </flux:modal>
+    @endcan
 </section>

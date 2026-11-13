@@ -5,6 +5,7 @@ use App\Models\Employee;
 use Flux\Flux;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
@@ -58,7 +59,7 @@ new #[Title('Employees')] class extends Component {
 
     public function sort(string $column): void
     {
-        if (! in_array($column, self::SORTABLE, true)) {
+        if (! in_array($column, self::SORTABLE, true) || ($column === 'base_salary' && Gate::denies('view-salary'))) {
             return;
         }
 
@@ -74,6 +75,9 @@ new #[Title('Employees')] class extends Component {
     public function employees()
     {
         $sortBy = in_array($this->sortBy, self::SORTABLE, true) ? $this->sortBy : 'employee_number';
+        if ($sortBy === 'base_salary' && Gate::denies('view-salary')) {
+            $sortBy = 'employee_number';   // sorting by salary would leak who earns most
+        }
         $direction = $this->sortDirection === 'desc' ? 'desc' : 'asc';
 
         return Employee::query()
@@ -101,6 +105,8 @@ new #[Title('Employees')] class extends Component {
 
     public function create(): void
     {
+        $this->authorize('manage-hr');
+
         $this->resetForm();
         $this->employee_number = Employee::nextNumber();
         $this->join_date = today()->toDateString();
@@ -109,6 +115,8 @@ new #[Title('Employees')] class extends Component {
 
     public function edit(int $id): void
     {
+        $this->authorize('manage-hr');
+
         $this->resetForm();
         $e = Employee::findOrFail($id);
 
@@ -131,6 +139,8 @@ new #[Title('Employees')] class extends Component {
 
     public function save(): void
     {
+        $this->authorize('manage-hr');
+
         // Clean the input first, so "emp-0012 " and "Andi@Mail.com" are stored consistently.
         $this->employee_number = strtoupper(trim($this->employee_number));
         $this->machine_pin = trim($this->machine_pin) === '' ? '' : Employee::normalisePin($this->machine_pin);
@@ -218,6 +228,8 @@ new #[Title('Employees')] class extends Component {
 
     public function confirmDelete(int $id): void
     {
+        $this->authorize('manage-hr');
+
         $this->deletingId = Employee::findOrFail($id)->id;
         Flux::modal('confirm-delete')->show();
     }
@@ -238,6 +250,8 @@ new #[Title('Employees')] class extends Component {
      */
     public function delete(): void
     {
+        $this->authorize('manage-hr');
+
         $employee = $this->deleting;
         if (! $employee) {
             return;
@@ -290,7 +304,9 @@ new #[Title('Employees')] class extends Component {
             <flux:heading size="xl" level="1">Employees</flux:heading>
             <flux:text class="mt-1">{{ $this->employees->total() }} {{ $showFormer ? 'employees' : 'current employees' }} found</flux:text>
         </div>
-        <flux:button variant="primary" icon="plus" wire:click="create">Add employee</flux:button>
+        @can('manage-hr')
+            <flux:button variant="primary" icon="plus" wire:click="create">Add employee</flux:button>
+        @endcan
     </div>
 
     <div class="grid gap-3 md:grid-cols-3">
@@ -322,7 +338,9 @@ new #[Title('Employees')] class extends Component {
                 <flux:table.column class="hidden xl:table-cell">Position</flux:table.column>
                 <flux:table.column>Status</flux:table.column>
                 <flux:table.column class="hidden md:table-cell" sortable :sorted="$sortBy === 'join_date'" :direction="$sortDirection" wire:click="sort('join_date')">Joined</flux:table.column>
-                <flux:table.column align="end" sortable :sorted="$sortBy === 'base_salary'" :direction="$sortDirection" wire:click="sort('base_salary')">Base salary</flux:table.column>
+                @can('view-salary')
+                    <flux:table.column align="end" sortable :sorted="$sortBy === 'base_salary'" :direction="$sortDirection" wire:click="sort('base_salary')">Base salary</flux:table.column>
+                @endcan
                 <flux:table.column><span class="sr-only">Actions</span></flux:table.column>
             </flux:table.columns>
 
@@ -349,12 +367,16 @@ new #[Title('Employees')] class extends Component {
                             @endif
                         </flux:table.cell>
                         <flux:table.cell class="hidden md:table-cell">{{ $e->join_date->format('d M Y') }}</flux:table.cell>
-                        <flux:table.cell align="end" class="tabular-nums">Rp {{ number_format($e->base_salary, 0, ',', '.') }}</flux:table.cell>
+                        @can('view-salary')
+                            <flux:table.cell align="end" class="tabular-nums">Rp {{ number_format($e->base_salary, 0, ',', '.') }}</flux:table.cell>
+                        @endcan
                         <flux:table.cell align="end">
-                            <flux:button size="sm" variant="ghost" icon="pencil-square" wire:click="edit({{ $e->id }})" aria-label="Edit {{ $e->name }}" />
-                            @if ($e->isCurrent() || ! ($e->attendances_count + $e->punches_count))
-                                <flux:button size="sm" variant="ghost" icon="trash" wire:click="confirmDelete({{ $e->id }})" aria-label="Remove {{ $e->name }}" />
-                            @endif
+                            @can('manage-hr')
+                                <flux:button size="sm" variant="ghost" icon="pencil-square" wire:click="edit({{ $e->id }})" aria-label="Edit {{ $e->name }}" />
+                                @if ($e->isCurrent() || ! ($e->attendances_count + $e->punches_count))
+                                    <flux:button size="sm" variant="ghost" icon="trash" wire:click="confirmDelete({{ $e->id }})" aria-label="Remove {{ $e->name }}" />
+                                @endif
+                            @endcan
                         </flux:table.cell>
                     </flux:table.row>
                 @empty
@@ -368,6 +390,7 @@ new #[Title('Employees')] class extends Component {
         </flux:table>
     </div>
 
+    @can('manage-hr')
     {{-- Add / edit form --}}
     <flux:modal name="employee-form" class="w-full max-w-2xl">
         <form wire:submit="save" class="space-y-6">
@@ -438,4 +461,5 @@ new #[Title('Employees')] class extends Component {
             </div>
         </div>
     </flux:modal>
+    @endcan
 </section>

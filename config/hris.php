@@ -31,4 +31,10 @@ return [
     */
     'min_work_minutes' => (int) env('HRIS_MIN_WORK_MINUTES', 60),
 
+    /*
+    | Demo mode: show the demo logins on the home and login pages. Only for a demo with
+    | fake data, never for a real company.
+    */
+    'demo' => (bool) env('HRIS_DEMO', false),
+
 ];
