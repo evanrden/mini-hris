@@ -67,6 +67,7 @@ class EmployeeManagementTest extends TestCase
             ->set('position', 'Payroll Officer')
             ->set('employment_status', 'contract')
             ->set('join_date', '2026-01-05')
+            ->set('contract_end_date', '2027-01-04')
             ->set('base_salary', '7500000')
             ->set('ptkp_status', 'K/1')
             ->call('save')

@@ -493,7 +493,7 @@ class WaterfallFixesTest extends TestCase
         $this->employee('EMP-0003', null, ['employment_status' => 'intern', 'name' => 'Gone', 'end_date' => '2026-10-01']);
 
         Livewire::test('pages::dashboard')
-            ->assertSee('Contract: 2')
+            ->assertSee('Contract (PKWT): 2')
             ->assertSee('Intern: 0')
             ->assertSeeInOrder(['New Face', 'Old Hand'])
             ->assertDontSee('Gone');

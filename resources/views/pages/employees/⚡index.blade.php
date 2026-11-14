@@ -2,11 +2,15 @@
 
 use App\Models\Department;
 use App\Models\Employee;
+use App\Support\EmploymentRules;
+use App\Support\IndonesianId;
+use Carbon\CarbonImmutable;
 use Flux\Flux;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
@@ -28,6 +32,7 @@ new #[Title('Employees')] class extends Component {
     #[Url] public string $department = '';
     #[Url] public string $status = '';
     #[Url] public bool $showFormer = false;
+    #[Url] public bool $incomplete = false;   // HR only: who still misses data payroll needs
     public string $sortBy = 'employee_number';
     public string $sortDirection = 'asc';
 
@@ -47,14 +52,38 @@ new #[Title('Employees')] class extends Component {
     public string $end_date = '';
     public string $base_salary = '';
     public string $ptkp_status = 'TK/0';
+    public string $probation_end_date = '';
+    public string $contract_end_date = '';
+
+    // Identity and bank (UU PDP: stored encrypted, HR only)
+    public string $gender = '';
+    public string $birth_date = '';
+    public string $nik = '';
+    public string $npwp = '';
+    public string $bpjs_kesehatan_no = '';
+    public string $bpjs_ketenagakerjaan_no = '';
+    public string $bank_name = '';
+    public string $bank_account_number = '';
+    public string $bank_account_name = '';
 
     #[Locked] public ?int $deletingId = null;
 
     public function updated(string $property): void
     {
-        if (in_array($property, ['search', 'department', 'status', 'showFormer'])) {
+        if (in_array($property, ['search', 'department', 'status', 'showFormer', 'incomplete'])) {
             $this->resetPage();
         }
+    }
+
+    /** Switching the status clears the date that no longer applies (PKWTT: probation, PKWT: end date). */
+    public function updatedEmploymentStatus(): void
+    {
+        if ($this->employment_status === 'permanent') {
+            $this->contract_end_date = '';
+        } else {
+            $this->probation_end_date = '';
+        }
+        $this->resetValidation(['contract_end_date', 'probation_end_date']);
     }
 
     public function sort(string $column): void
@@ -83,8 +112,9 @@ new #[Title('Employees')] class extends Component {
         return Employee::query()
             ->with('department')
             ->withCount(['attendances', 'punches'])
-            ->search(mb_substr($this->search, 0, 100))
+            ->search(mb_substr($this->search, 0, 100), byNik: Gate::allows('manage-hr'))
             ->when(! $this->showFormer, fn ($q) => $q->current())
+            ->when($this->incomplete && Gate::allows('manage-hr'), fn ($q) => $q->incomplete())
             ->when($this->department, fn ($q) => $q->where('department_id', $this->department))
             ->when($this->status && array_key_exists($this->status, Employee::STATUSES), fn ($q) => $q->where('employment_status', $this->status))
             ->orderBy($sortBy, $direction)
@@ -100,7 +130,7 @@ new #[Title('Employees')] class extends Component {
     #[Computed]
     public function hasFilters(): bool
     {
-        return $this->search !== '' || $this->department !== '' || $this->status !== '';
+        return $this->search !== '' || $this->department !== '' || $this->status !== '' || $this->incomplete;
     }
 
     public function create(): void
@@ -133,6 +163,17 @@ new #[Title('Employees')] class extends Component {
         $this->end_date = (string) $e->end_date?->toDateString();
         $this->base_salary = (string) $e->base_salary;
         $this->ptkp_status = $e->ptkp_status;
+        $this->probation_end_date = (string) $e->probation_end_date?->toDateString();
+        $this->contract_end_date = (string) $e->contract_end_date?->toDateString();
+        $this->gender = (string) $e->gender;
+        $this->birth_date = (string) $e->birth_date?->toDateString();
+        $this->nik = (string) $e->nik;
+        $this->npwp = (string) $e->npwp;
+        $this->bpjs_kesehatan_no = (string) $e->bpjs_kesehatan_no;
+        $this->bpjs_ketenagakerjaan_no = (string) $e->bpjs_ketenagakerjaan_no;
+        $this->bank_name = (string) $e->bank_name;
+        $this->bank_account_number = (string) $e->bank_account_number;
+        $this->bank_account_name = (string) $e->bank_account_name;
 
         Flux::modal('employee-form')->show();
     }
@@ -148,6 +189,12 @@ new #[Title('Employees')] class extends Component {
         $this->name = trim($this->name);
         $this->position = trim($this->position);
         $this->phone = $this->normalisePhone($this->phone);
+        // ID and account numbers are often typed with spaces, dots or dashes ("3201.0123..."):
+        // drop those, but keep letters so a typo is still reported.
+        foreach (['nik', 'npwp', 'bpjs_kesehatan_no', 'bpjs_ketenagakerjaan_no', 'bank_account_number'] as $field) {
+            $this->{$field} = (string) preg_replace('/[\s.\-]/', '', $this->{$field});
+        }
+        $this->bank_account_name = trim($this->bank_account_name);
 
         $validated = $this->validate([
             'employee_number' => ['required', 'string', 'max:20', 'regex:/^[A-Z0-9-]+$/', Rule::unique('employees')->ignore($this->editingId)],
@@ -163,7 +210,28 @@ new #[Title('Employees')] class extends Component {
             'end_date' => ['nullable', 'date', 'after_or_equal:join_date', $this->mustCoverAttendance('last')],
             'base_salary' => ['required', 'integer', 'min:0', 'max:1000000000'],
             'ptkp_status' => ['required', Rule::in(Employee::PTKP)],
+            'probation_end_date' => ['nullable', 'date'],
+            'contract_end_date' => ['nullable', 'date'],
+            'gender' => ['nullable', Rule::in(array_keys(Employee::GENDERS))],
+            'birth_date' => ['nullable', 'date', 'after:1940-01-01', 'before_or_equal:'.today()->subYears(15)->toDateString()],
+            'nik' => ['nullable', 'digits:16', $this->validNik()],
+            'npwp' => ['nullable', 'regex:/^\d{15,16}$/'],
+            'bpjs_kesehatan_no' => ['nullable', 'digits:13'],
+            'bpjs_ketenagakerjaan_no' => ['nullable', 'digits:11'],
+            'bank_name' => ['nullable', 'required_with:bank_account_number', Rule::in(Employee::BANKS)],
+            'bank_account_number' => ['nullable', 'required_with:bank_name', 'regex:/^\d{6,20}$/'],
+            'bank_account_name' => ['nullable', 'required_with:bank_account_number', 'string', 'max:100', self::NO_FORMULA],
         ], [
+            'birth_date.before_or_equal' => 'The employee must be at least 15 years old.',
+            'nik.digits' => 'The NIK has 16 digits (see the KTP).',
+            'npwp.regex' => 'The NPWP has 16 digits (or 15 for an old card). Leave it empty if the NIK is used.',
+            'bpjs_kesehatan_no.digits' => 'The BPJS Kesehatan number has 13 digits.',
+            'bpjs_ketenagakerjaan_no.digits' => 'The BPJS Ketenagakerjaan (KPJ) number has 11 digits.',
+            'bank_account_number.regex' => 'Use the account number only: 6 to 20 digits.',
+            'bank_account_number.required_with' => 'Enter the account number for this bank.',
+            'bank_name.required_with' => 'Choose the bank for this account.',
+            'bank_account_name.required_with' => 'Enter the account holder\'s name as it appears in the bank book.',
+            'bank_account_name.not_regex' => 'The account name cannot start with = + - or @.',
             'join_date.before_or_equal' => 'The join date can be at most one year ahead.',
             'phone.regex' => 'Use an Indonesian mobile number, e.g. 081234567890 or +6281234567890.',
             'employee_number.regex' => 'Use letters, numbers and dashes only, e.g. EMP-0042.',
@@ -174,9 +242,21 @@ new #[Title('Employees')] class extends Component {
             'end_date.after_or_equal' => 'The last working day cannot be before the join date.',
         ]);
 
-        $validated['phone'] = $validated['phone'] ?: null;
-        $validated['machine_pin'] = $validated['machine_pin'] ?: null;
-        $validated['end_date'] = $validated['end_date'] ?: null;
+        foreach ($validated as $field => $value) {
+            if ($value === '') {
+                $validated[$field] = null;   // optional fields left empty
+            }
+        }
+
+        // UU 27/2026 contract rules (PKWT length, probation), shared with future imports.
+        $date = fn (?string $d) => $d ? CarbonImmutable::parse($d) : null;
+        $contractErrors = EmploymentRules::check(
+            $validated['employment_status'], $date($validated['join_date']),
+            $date($validated['contract_end_date']), $date($validated['probation_end_date']),
+        );
+        if ($contractErrors) {
+            throw ValidationException::withMessages($contractErrors);
+        }
 
         // No "active" switch: the last working day alone decides whether someone still works
         // here. Clearing it re-activates them.
@@ -214,6 +294,30 @@ new #[Title('Employees')] class extends Component {
             if ($date && ($edge === 'first' ? $value > $date : $value < $date)) {
                 $fail(($edge === 'first' ? 'The join date' : 'The last working day').' must cover the attendance already recorded ('
                     .($edge === 'first' ? 'first' : 'last').' day: '.\Carbon\CarbonImmutable::parse($date)->format('d M Y').').');
+            }
+        };
+    }
+
+    /** A real-looking NIK, not used by anyone else, matching the birth date and gender if given. */
+    private function validNik(): \Closure
+    {
+        return function (string $attribute, mixed $value, \Closure $fail) {
+            if (! IndonesianId::nikLooksValid((string) $value)) {
+                $fail('This is not a valid NIK: check the 16 digits on the KTP.');
+
+                return;
+            }
+            $taken = Employee::where('nik_hash', IndonesianId::nikHash($value))
+                ->when($this->editingId, fn ($q) => $q->whereKeyNot($this->editingId))
+                ->exists();
+            if ($taken) {
+                $fail('Another employee already has this NIK.');
+
+                return;
+            }
+            $birth = rescue(fn () => $this->birth_date ? CarbonImmutable::parse($this->birth_date) : null, null, false);
+            if ($birth && $this->gender && ! IndonesianId::nikMatches($value, $birth, $this->gender)) {
+                $fail('Digits 7-12 of the NIK don\'t match the birth date'.($this->gender === 'F' ? ' (for women the day is +40)' : '').'.');
             }
         };
     }
@@ -292,7 +396,9 @@ new #[Title('Employees')] class extends Component {
     {
         $this->reset([
             'editingId', 'employee_number', 'machine_pin', 'name', 'email', 'phone', 'department_id', 'position',
-            'employment_status', 'join_date', 'end_date', 'base_salary', 'ptkp_status',
+            'employment_status', 'join_date', 'end_date', 'base_salary', 'ptkp_status', 'probation_end_date',
+            'contract_end_date', 'gender', 'birth_date', 'nik', 'npwp', 'bpjs_kesehatan_no', 'bpjs_ketenagakerjaan_no',
+            'bank_name', 'bank_account_number', 'bank_account_name',
         ]);
         $this->resetValidation();
     }
@@ -310,7 +416,7 @@ new #[Title('Employees')] class extends Component {
     </div>
 
     <div class="grid gap-3 md:grid-cols-3">
-        <flux:input wire:model.live.debounce.300ms="search" icon="magnifying-glass" placeholder="Search name, number, PIN, email, position" maxlength="100" clearable />
+        <flux:input wire:model.live.debounce.300ms="search" icon="magnifying-glass" :placeholder="Gate::allows('manage-hr') ? 'Search name, number, PIN, email, position or full NIK' : 'Search name, number, PIN, email, position'" maxlength="100" clearable />
 
         <flux:select wire:model.live="department" placeholder="All departments" aria-label="Filter by department">
             <flux:select.option value="">All departments</flux:select.option>
@@ -327,9 +433,14 @@ new #[Title('Employees')] class extends Component {
         </flux:select>
     </div>
 
-    <flux:switch wire:model.live="showFormer" label="Show former employees" align="left" />
+    <div class="flex flex-wrap gap-x-8 gap-y-3">
+        <flux:switch wire:model.live="showFormer" label="Show former employees" align="left" />
+        @can('manage-hr')
+            <flux:switch wire:model.live="incomplete" label="Only missing payroll data" align="left" />
+        @endcan
+    </div>
 
-    <div wire:loading.class="opacity-50" wire:loading.attr="aria-busy" wire:target="search,department,status,showFormer,sort,gotoPage,nextPage,previousPage">
+    <div wire:loading.class="opacity-50" wire:loading.attr="aria-busy" wire:target="search,department,status,showFormer,incomplete,sort,gotoPage,nextPage,previousPage">
         <flux:table :paginate="$this->employees">
             <flux:table.columns>
                 <flux:table.column sortable :sorted="$sortBy === 'employee_number'" :direction="$sortDirection" wire:click="sort('employee_number')">No.</flux:table.column>
@@ -364,7 +475,20 @@ new #[Title('Employees')] class extends Component {
                                 <flux:badge size="sm" inset="top bottom" color="sky">Starts {{ $e->join_date->format('d M') }}</flux:badge>
                             @elseif ($e->end_date)
                                 <flux:badge size="sm" inset="top bottom" color="amber">Leaving {{ $e->end_date->format('d M') }}</flux:badge>
+                            @elseif ($e->employment_status !== 'permanent' && $e->contractDaysLeft() !== null && $e->contractDaysLeft() < 0)
+                                <flux:badge size="sm" inset="top bottom" color="red">{{ $e->employment_status === 'intern' ? 'Internship' : 'Contract' }} ended {{ $e->contract_end_date->format('d M') }}</flux:badge>
+                            @elseif ($e->employment_status !== 'permanent' && $e->contractDaysLeft() !== null && $e->contractDaysLeft() <= 30)
+                                <flux:badge size="sm" inset="top bottom" color="amber">{{ $e->employment_status === 'intern' ? 'Internship' : 'Contract' }} ends {{ $e->contract_end_date->format('d M') }}</flux:badge>
+                            @elseif ($e->onProbation())
+                                <flux:badge size="sm" inset="top bottom" color="sky">Probation until {{ $e->probation_end_date->format('d M') }}</flux:badge>
                             @endif
+                            @can('manage-hr')
+                                @if ($e->isCurrent() && ($missing = $e->missingData()))
+                                    <flux:tooltip :content="'Missing: '.implode(', ', $missing)">
+                                        <flux:badge size="sm" inset="top bottom" color="orange" icon="exclamation-triangle">Incomplete</flux:badge>
+                                    </flux:tooltip>
+                                @endif
+                            @endcan
                         </flux:table.cell>
                         <flux:table.cell class="hidden md:table-cell">{{ $e->join_date->format('d M Y') }}</flux:table.cell>
                         @can('view-salary')
@@ -382,7 +506,7 @@ new #[Title('Employees')] class extends Component {
                 @empty
                     <flux:table.row>
                         <flux:table.cell colspan="8" class="py-10 text-center text-zinc-500">
-                            {{ $this->hasFilters ? 'No employees match these filters.' : 'No employees yet. Add the first one with "Add employee".' }}
+                            {{ $incomplete && ! $search && ! $department && ! $status ? 'Every current employee has the data payroll needs.' : ($this->hasFilters ? 'No employees match these filters.' : 'No employees yet. Add the first one with "Add employee".') }}
                         </flux:table.cell>
                     </flux:table.row>
                 @endforelse
@@ -392,10 +516,11 @@ new #[Title('Employees')] class extends Component {
 
     @can('manage-hr')
     {{-- Add / edit form --}}
-    <flux:modal name="employee-form" class="w-full max-w-2xl">
+    <flux:modal name="employee-form" class="w-full max-w-3xl">
         <form wire:submit="save" class="space-y-6">
             <flux:heading size="lg">{{ $editingId ? 'Edit employee' : 'Add employee' }}</flux:heading>
 
+            <flux:heading size="sm" class="border-b border-zinc-200 pb-1 dark:border-zinc-700">Job</flux:heading>
             <div class="grid gap-4 sm:grid-cols-2">
                 <flux:input wire:model="employee_number" label="Employee number" />
                 <flux:input wire:model="machine_pin" label="Machine PIN" description="The number this person is enrolled under on the fingerprint machine" inputmode="numeric" />
@@ -409,22 +534,59 @@ new #[Title('Employees')] class extends Component {
                     @endforeach
                 </flux:select>
                 <flux:input wire:model="position" label="Position" />
-
-                <flux:select wire:model="employment_status" label="Employment status">
-                    @foreach (\App\Models\Employee::STATUSES as $value => $label)
-                        <flux:select.option value="{{ $value }}">{{ $label }}</flux:select.option>
-                    @endforeach
-                </flux:select>
                 <flux:input wire:model="base_salary" type="number" min="0" step="1000" label="Base salary (Rp per month)" />
-
-                <flux:input wire:model="join_date" type="date" label="Join date" />
-                <flux:input wire:model="end_date" type="date" label="Last working day" description="Leave empty while employed. Clear it to re-activate someone." />
-
-                <flux:select wire:model="ptkp_status" label="PTKP tax status" description="Used for PPh 21 later">
+                <flux:select wire:model="ptkp_status" label="PTKP tax status" description="Status on 1 January; used for PPh 21">
                     @foreach (\App\Models\Employee::PTKP as $p)
                         <flux:select.option value="{{ $p }}">{{ $p }}</flux:select.option>
                     @endforeach
                 </flux:select>
+            </div>
+
+            <flux:heading size="sm" class="border-b border-zinc-200 pb-1 dark:border-zinc-700">Contract</flux:heading>
+            <div class="grid gap-4 sm:grid-cols-2">
+                <flux:select wire:model.live="employment_status" label="Employment status">
+                    @foreach (\App\Models\Employee::STATUSES as $value => $label)
+                        <flux:select.option value="{{ $value }}">{{ $label }}</flux:select.option>
+                    @endforeach
+                </flux:select>
+                <flux:input wire:model="join_date" type="date" label="Join date" />
+
+                @if ($employment_status === 'permanent')
+                    <flux:input wire:model="probation_end_date" type="date" label="Probation ends" description="Optional. At most 3 months (UU 27/2026)." />
+                @elseif ($employment_status === 'contract')
+                    <flux:input wire:model="contract_end_date" type="date" label="Contract end date" description="PKWT: at most 4 years in total, including extensions. No probation." />
+                @else
+                    <flux:input wire:model="contract_end_date" type="date" label="Internship end date" description="Optional" />
+                @endif
+                <flux:input wire:model="end_date" type="date" label="Last working day" description="Leave empty while employed. Clear it to re-activate someone." />
+            </div>
+
+            <div>
+                <flux:heading size="sm" class="border-b border-zinc-200 pb-1 dark:border-zinc-700">Identity and BPJS</flux:heading>
+                <flux:text class="mt-1 text-xs">Needed for payroll, PPh 21 and BPJS. Stored encrypted and shown only to HR (UU PDP).</flux:text>
+            </div>
+            <div class="grid gap-4 sm:grid-cols-2">
+                <flux:input wire:model="nik" label="NIK (KTP)" inputmode="numeric" maxlength="22" placeholder="16 digits" />
+                <flux:input wire:model="npwp" label="NPWP" inputmode="numeric" maxlength="22" description="Leave empty if the NIK is used as NPWP" />
+                <flux:input wire:model="birth_date" type="date" label="Birth date" />
+                <flux:select wire:model="gender" label="Gender" placeholder="Choose">
+                    @foreach (\App\Models\Employee::GENDERS as $value => $label)
+                        <flux:select.option value="{{ $value }}">{{ $label }}</flux:select.option>
+                    @endforeach
+                </flux:select>
+                <flux:input wire:model="bpjs_kesehatan_no" label="BPJS Kesehatan number" inputmode="numeric" maxlength="20" placeholder="13 digits" />
+                <flux:input wire:model="bpjs_ketenagakerjaan_no" label="BPJS Ketenagakerjaan (KPJ)" inputmode="numeric" maxlength="20" placeholder="11 digits" />
+            </div>
+
+            <flux:heading size="sm" class="border-b border-zinc-200 pb-1 dark:border-zinc-700">Salary payment</flux:heading>
+            <div class="grid gap-4 sm:grid-cols-3">
+                <flux:select wire:model="bank_name" label="Bank" placeholder="Choose a bank">
+                    @foreach (\App\Models\Employee::BANKS as $bank)
+                        <flux:select.option value="{{ $bank }}">{{ $bank }}</flux:select.option>
+                    @endforeach
+                </flux:select>
+                <flux:input wire:model="bank_account_number" label="Account number" inputmode="numeric" maxlength="30" />
+                <flux:input wire:model="bank_account_name" label="Account holder" description="As in the bank book" />
             </div>
 
             <div class="flex justify-end gap-2">

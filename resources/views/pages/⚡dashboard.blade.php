@@ -40,6 +40,24 @@ new #[Title('Dashboard')] class extends Component {
         return Employee::with('department')->current()->orderByDesc('join_date')->limit(5)->get();
     }
 
+    /**
+     * HR to-do list: contracts/internships ending in 30 days (or already ended with nobody
+     * deciding), probation ending in 14 days, and employees missing payroll data.
+     */
+    #[Computed]
+    public function attention(): array
+    {
+        return [
+            'contracts' => Employee::contractEndingWithin(30)->orderBy('contract_end_date')->limit(8)->get(),
+            'probation' => Employee::current()->where('employment_status', 'permanent')
+                ->whereDate('probation_end_date', '>=', today()->toDateString())
+                ->whereDate('probation_end_date', '<=', today()->addDays(14)->toDateString())
+                ->whereDate('join_date', '<=', today()->toDateString())
+                ->orderBy('probation_end_date')->limit(8)->get(),
+            'incomplete' => Employee::current()->incomplete()->count(),
+        ];
+    }
+
     /** Most often late in the last 30 days (current employees only). */
     #[Computed]
     public function mostLate()
@@ -118,6 +136,56 @@ new #[Title('Dashboard')] class extends Component {
                 @endforelse
             </div>
         </div>
+
+        @can('manage-hr')
+        <div class="rounded-xl border border-zinc-200 p-5 lg:col-span-2 dark:border-zinc-700">
+            <flux:heading size="lg">Needs attention</flux:heading>
+            @php $a = $this->attention; @endphp
+            <div class="mt-4 grid gap-6 md:grid-cols-3">
+                <div>
+                    <flux:text class="font-medium">Contracts ending (30 days)</flux:text>
+                    <div class="mt-2 divide-y divide-zinc-100 dark:divide-zinc-700">
+                        @forelse ($a['contracts'] as $e)
+                            @php $days = $e->contractDaysLeft(); @endphp
+                            <div wire:key="contract-{{ $e->id }}" class="flex items-center justify-between gap-2 py-2 text-sm">
+                                <span class="font-medium">{{ $e->name }}</span>
+                                <span class="tabular-nums {{ $days < 0 ? 'text-red-600 dark:text-red-400' : 'text-zinc-500' }}">
+                                    {{ $days < 0 ? 'ended '.$e->contract_end_date->format('d M') : ($days === 0 ? 'ends today' : $e->contract_end_date->format('d M').' ('.$days.' '.\Illuminate\Support\Str::plural('day', $days).')') }}
+                                </span>
+                            </div>
+                        @empty
+                            <flux:text class="py-2">None in the next 30 days.</flux:text>
+                        @endforelse
+                    </div>
+                </div>
+                <div>
+                    <flux:text class="font-medium">Probation ending (14 days)</flux:text>
+                    <div class="mt-2 divide-y divide-zinc-100 dark:divide-zinc-700">
+                        @forelse ($a['probation'] as $e)
+                            <div wire:key="probation-{{ $e->id }}" class="flex items-center justify-between gap-2 py-2 text-sm">
+                                <span class="font-medium">{{ $e->name }}</span>
+                                <span class="tabular-nums text-zinc-500">{{ $e->probation_end_date->format('d M') }}</span>
+                            </div>
+                        @empty
+                            <flux:text class="py-2">Nobody's probation ends soon.</flux:text>
+                        @endforelse
+                    </div>
+                </div>
+                <div>
+                    <flux:text class="font-medium">Missing payroll data</flux:text>
+                    @if ($a['incomplete'])
+                        <a href="{{ route('employees.index', ['incomplete' => 1]) }}" wire:navigate class="mt-2 block rounded-lg bg-orange-50 p-3 text-sm text-orange-800 hover:bg-orange-100 dark:bg-orange-400/10 dark:text-orange-300">
+                            <span class="text-2xl font-semibold tabular-nums">{{ $a['incomplete'] }}</span>
+                            {{ \Illuminate\Support\Str::plural('employee', $a['incomplete']) }} without NIK, BPJS or bank details &rarr;
+                        </a>
+                    @else
+                        <flux:text class="py-2">Everyone's data is complete.</flux:text>
+                    @endif
+                </div>
+            </div>
+            <flux:text class="mt-3 text-xs">A PKWT extension must be offered in writing at least 7 days before the contract ends (UU 27/2026 Pasal 82).</flux:text>
+        </div>
+        @endcan
 
         <div class="rounded-xl border border-zinc-200 p-5 lg:col-span-2 dark:border-zinc-700">
             <flux:heading size="lg">Newest employees</flux:heading>
