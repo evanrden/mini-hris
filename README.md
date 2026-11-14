@@ -52,6 +52,7 @@ Livewire pages (resources/views/pages)
     -> services (app/Services)       AttendanceSpreadsheet, ScanLogImport, AttendanceClock, AttendanceStats
     -> rules (app/Support)           WorkTime (late, hours, working days), PunchPairing (scans -> in/out)
     -> Eloquent models (app/Models)  Employee, Department, Attendance, AttendancePunch, User
+    -> PostgreSQL                    (SQLite works too, for a quick try and the fast test run)
 ```
 
 A few decisions worth knowing about:
@@ -63,8 +64,9 @@ A few decisions worth knowing about:
 - **File type comes from the content**, not the file name, so a renamed photo is rejected cleanly.
 - Livewire properties that must not change from the browser are `#[Locked]`; sort columns are an allow-list.
 
-Code quality checks: PHPUnit (190 tests), PHPStan and Laravel Pint, all run by `composer ci:check`
-and on GitHub Actions. Three code reviews and their fixes are in `docs/research` (files 04, 07, 08-10).
+Code quality checks: PHPUnit (209 tests), PHPStan and Laravel Pint, all run by `composer ci:check`.
+GitHub Actions runs every test on both SQLite and PostgreSQL. Four code reviews and their fixes are in
+`docs/research` (files 04, 07, 08-10 and 11).
 
 ## Running it locally
 
@@ -77,6 +79,10 @@ cd mini-hris
 composer setup      # installs packages, creates .env and the SQLite database, seeds demo data, builds assets
 php artisan serve   # or open http://mini-hris.test with Herd
 ```
+
+That runs on SQLite, which needs nothing else installed. The app is built for **PostgreSQL**
+(16 or newer). To use it, create two databases (`mini_hris`, and `mini_hris_test` for the tests),
+set `DB_CONNECTION=pgsql` and the `DB_*` lines in `.env`, then run `php artisan migrate:fresh --seed`.
 
 Demo logins (all data is fake, made with an Indonesian name generator). Set `HRIS_DEMO=true` in
 `.env` to also show them on the home and login pages:
@@ -108,7 +114,8 @@ HRIS_MIN_WORK_MINUTES=60
 HRIS_DEMO=false
 ```
 
-Run the checks with `composer ci:check` (or `php artisan test`).
+Run the checks with `composer ci:check` (or `php artisan test`). `composer test:pgsql` runs the
+tests on PostgreSQL.
 
 ## What's next
 
