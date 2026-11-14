@@ -286,7 +286,7 @@ class HardeningTest extends TestCase
         $this->assertSame('07:30', Attendance::first()->clock_in->format('H:i'));
     }
 
-    public function test_clocking_out_twice_keeps_the_first_time(): void
+    public function test_clocking_out_again_later_moves_the_clock_out(): void
     {
         $e = Employee::factory()->create();
         Attendance::factory()->create(['employee_id' => $e->id, 'date' => today()->toDateString(), 'clock_in' => today()->setTime(7, 30), 'clock_out' => null]);
@@ -296,7 +296,8 @@ class HardeningTest extends TestCase
         $this->travelTo(today()->setTime(18, 0));
         Livewire::test('pages::attendance.index')->set('employee_id', (string) $e->id)->call('clockOut');
 
-        $this->assertSame('17:00', Attendance::first()->clock_out->format('H:i'));
+        // The last clock out counts (like the fingerprint machine), so a mistake can be fixed.
+        $this->assertSame('18:00', Attendance::first()->clock_out->format('H:i'));
     }
 
     // ----- departments -----

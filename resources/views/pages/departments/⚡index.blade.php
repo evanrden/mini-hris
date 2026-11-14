@@ -7,6 +7,7 @@ use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
+use Illuminate\Support\Str;
 use Livewire\Component;
 
 new #[Title('Departments')] class extends Component {
@@ -69,9 +70,14 @@ new #[Title('Departments')] class extends Component {
 
         $d = Department::withCount('employees')->findOrFail($id);
 
-        // A department with people in it can't be deleted; move the employees first.
+        // A department with people in it can't be deleted. Former employees count too: their
+        // history (attendance, later payroll) still points to this department.
         if ($d->employees_count > 0) {
-            Flux::toast(variant: 'danger', text: "{$d->name} still has {$d->employees_count} employees.");
+            $current = $d->employees()->current()->count();
+            $former = $d->employees_count - $current;
+            Flux::toast(variant: 'danger', text: $current > 0
+                ? "{$d->name} still has {$current} current ".Str::plural('employee', $current).'. Move them to another department first.'
+                : "{$d->name} still has {$former} former ".Str::plural('employee', $former).' on record. Their history has to stay, so the department can\'t be deleted.');
 
             return;
         }

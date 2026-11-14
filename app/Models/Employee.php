@@ -8,10 +8,12 @@ use Database\Factories\EmployeeFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Date;
 
 /**
  * Employment is decided by dates only:
@@ -51,10 +53,34 @@ class Employee extends Model
     protected function casts(): array
     {
         return [
-            'join_date' => 'date',
-            'end_date' => 'date',
             'base_salary' => 'integer',
         ];
+    }
+
+    /**
+     * Join date and last working day are stored as plain Y-m-d (the `date` cast wrote
+     * "Y-m-d 00:00:00" on SQLite), like attendances.date.
+     *
+     * @return Attribute<CarbonImmutable|null, mixed>
+     */
+    protected function joinDate(): Attribute
+    {
+        return $this->plainDate();
+    }
+
+    /** @return Attribute<CarbonImmutable|null, mixed> */
+    protected function endDate(): Attribute
+    {
+        return $this->plainDate();
+    }
+
+    /** @return Attribute<CarbonImmutable|null, mixed> */
+    private function plainDate(): Attribute
+    {
+        return Attribute::make(
+            get: fn (?string $value) => $value ? Date::parse($value)->startOfDay() : null,
+            set: fn ($value) => $value === null || $value === '' ? null : Date::parse($value)->toDateString(),
+        );
     }
 
     /** @return BelongsTo<Department, $this> */

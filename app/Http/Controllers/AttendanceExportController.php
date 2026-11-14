@@ -25,6 +25,12 @@ class AttendanceExportController extends Controller
         $validator = Validator::make($request->only(['from', 'to']), [
             'from' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'to' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today', 'after_or_equal:from'],
+        ], [
+            'from.date_format' => 'The start date must be a date like 2026-11-01.',
+            'to.date_format' => 'The end date must be a date like 2026-11-30.',
+            'from.before_or_equal' => "The start date can't be in the future.",
+            'to.before_or_equal' => "The end date can't be in the future.",
+            'to.after_or_equal' => 'The end date must be on or after the start date.',
         ]);
 
         $validator->after(function ($v) use ($request) {

@@ -158,7 +158,8 @@ class WaterfallFixesTest extends TestCase
 
         $this->assertSame('ok', $status);
         $this->assertSame('08:20', $day->clock_out->format('H:i'));
-        $this->assertSame('already', $clock->clockOut($e)[0]);
+        $this->travelTo(now()->setTime(8, 25));   // a second clock out later replaces it
+        $this->assertSame('08:25', $clock->clockOut($e)[1]->clock_out->format('H:i'));
     }
 
     public function test_clock_out_on_a_day_without_scans_keeps_its_clock_in(): void

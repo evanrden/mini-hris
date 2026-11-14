@@ -166,12 +166,14 @@ new #[Title('Attendance')] class extends Component {
             return;
         }
 
-        [$status, $row] = $clock->clockOut($employee);
+        [$status, $row, $previous] = $clock->clockOut($employee);
 
         match ($status) {
             'not_clocked_in' => Flux::toast(variant: 'warning', text: 'This employee has not clocked in today.'),
-            'already' => Flux::toast(variant: 'warning', text: 'Already clocked out at '.$row?->clock_out?->format('H:i').'.'),
-            'ok' => Flux::toast(variant: 'success', text: "{$employee->name} clocked out. {$row?->hoursWorked()} hours today."),
+            'already' => Flux::toast(variant: 'warning', text: 'HR already set the clock out for today ('.$row?->clock_out?->format('H:i').'). Change it with an import if it is wrong.'),
+            'ok' => Flux::toast(variant: 'success', text: $previous && $previous !== $row?->clock_out?->format('H:i')
+                ? "{$employee->name}'s clock out changed from {$previous} to {$row?->clock_out?->format('H:i')}. {$row?->hoursWorked()} hours today."
+                : "{$employee->name} clocked out. {$row?->hoursWorked()} hours today."),
         };
 
         if ($status === 'ok') {
@@ -509,7 +511,7 @@ new #[Title('Attendance')] class extends Component {
 
             @if ($importResult)
                 <flux:callout variant="success" icon="check-circle">
-                    {{ $importResult['created'] }} new, {{ $importResult['updated'] }} replaced{{ $importResult['skipped'] ? ', '.$importResult['skipped'].' kept as they were' : '' }}{{ $importResult['errors'] ? ', '.$importResult['errors'].' rows with errors skipped' : '' }}.{{ $importResult['scans'] ? ' '.$importResult['scans'].' new scans saved.' : '' }}
+                    {{ $importResult['created'] }} new, {{ $importResult['updated'] }} replaced{{ $importResult['skipped'] ? ', '.$importResult['skipped'].' kept as they were' : '' }}{{ $importResult['errors'] ? ', '.$importResult['errors'].' '.\Illuminate\Support\Str::plural('row', $importResult['errors']).' with errors skipped' : '' }}.{{ $importResult['scans'] ? ' '.$importResult['scans'].' new '.\Illuminate\Support\Str::plural('scan', $importResult['scans']).' saved.' : '' }}
                 </flux:callout>
             @endif
         </div>

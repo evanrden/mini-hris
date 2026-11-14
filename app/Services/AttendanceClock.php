@@ -45,7 +45,11 @@ class AttendanceClock
     }
 
     /**
-     * @return array{0: 'not_clocked_in'|'already'|'ok', 1: ?Attendance}
+     * Clocking out again later replaces an earlier clock out made in the app (pressed too
+     * early by mistake): like the fingerprint machine, the last clock out counts. Only a clock
+     * out HR typed in (a correction) can't be changed here.
+     *
+     * @return array{0: 'not_clocked_in'|'already'|'ok', 1: ?Attendance, 2: ?string} the earlier clock out (H:i) as the third value
      */
     public function clockOut(Employee $employee): array
     {
@@ -54,17 +58,17 @@ class AttendanceClock
             $day = Attendance::where('employee_id', $employee->id)->where('date', $now->toDateString())->lockForUpdate()->first();
 
             if (! $day) {
-                return ['not_clocked_in', null];
+                return ['not_clocked_in', null, null];
             }
 
-            // Clocked out in the app already, or HR typed a clock out for this day.
-            $alreadyOut = $day->punches()
-                ->whereIn('source', [PunchPairing::SOURCE_WEB, PunchPairing::SOURCE_MANUAL])
+            $typedOut = $day->punches()
+                ->where('source', PunchPairing::SOURCE_MANUAL)
                 ->where('state', PunchPairing::STATE_OUT)
                 ->exists();
-            if ($alreadyOut) {
-                return ['already', $day];
+            if ($typedOut) {
+                return ['already', $day, $day->clock_out?->format('H:i')];
             }
+            $previous = $day->clock_out?->format('H:i');
 
             // A clock in without a scan (a day entered before scans were kept) would be lost when
             // the scans are paired: save it as a correction first.
@@ -75,7 +79,7 @@ class AttendanceClock
             $this->punch($day, $now, PunchPairing::STATE_OUT);
             $this->recalculate($day);
 
-            return ['ok', $day->refresh()];
+            return ['ok', $day->refresh(), $previous];
         });
     }
 

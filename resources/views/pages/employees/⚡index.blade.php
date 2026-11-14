@@ -302,7 +302,7 @@ new #[Title('Employees')] class extends Component {
     <div class="flex flex-wrap items-end justify-between gap-4">
         <div>
             <flux:heading size="xl" level="1">Employees</flux:heading>
-            <flux:text class="mt-1">{{ $this->employees->total() }} {{ $showFormer ? 'employees' : 'current employees' }} found</flux:text>
+            <flux:text class="mt-1">{{ $this->employees->total() }} {{ $showFormer ? '' : 'current ' }}{{ \Illuminate\Support\Str::plural('employee', $this->employees->total()) }} found</flux:text>
         </div>
         @can('manage-hr')
             <flux:button variant="primary" icon="plus" wire:click="create">Add employee</flux:button>
@@ -312,14 +312,14 @@ new #[Title('Employees')] class extends Component {
     <div class="grid gap-3 md:grid-cols-3">
         <flux:input wire:model.live.debounce.300ms="search" icon="magnifying-glass" placeholder="Search name, number, PIN, email, position" maxlength="100" clearable />
 
-        <flux:select wire:model.live="department" placeholder="All departments">
+        <flux:select wire:model.live="department" placeholder="All departments" aria-label="Filter by department">
             <flux:select.option value="">All departments</flux:select.option>
             @foreach ($this->departments as $d)
                 <flux:select.option value="{{ $d->id }}">{{ $d->name }}</flux:select.option>
             @endforeach
         </flux:select>
 
-        <flux:select wire:model.live="status" placeholder="All statuses">
+        <flux:select wire:model.live="status" placeholder="All statuses" aria-label="Filter by employment status">
             <flux:select.option value="">All statuses</flux:select.option>
             @foreach (\App\Models\Employee::STATUSES as $value => $label)
                 <flux:select.option value="{{ $value }}">{{ $label }}</flux:select.option>

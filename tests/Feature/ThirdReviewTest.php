@@ -183,7 +183,19 @@ class ThirdReviewTest extends TestCase
         $this->assertSame(['08:00', '08:20'], $this->times($e, '2026-11-10'));
 
         $this->travelTo(now()->setTime(8, 20, 30));
-        $this->assertSame('already', $this->clock()->clockOut($e)[0]);
+        $this->assertSame('ok', $this->clock()->clockOut($e)[0], 'clocking out again is allowed, the last one counts');
+    }
+
+    public function test_a_clock_out_typed_by_hr_cannot_be_changed_from_the_clock_out_button(): void
+    {
+        $e = $this->employee();
+        $this->sheet()->import($this->dayRow('EMP-0001,2026-11-10,07:30,11:00'));
+
+        $this->travelTo(now()->setTime(17, 0));
+        [$status] = $this->clock()->clockOut($e);
+
+        $this->assertSame('already', $status);
+        $this->assertSame(['07:30', '11:00'], $this->times($e, '2026-11-10'));
     }
 
     // ----- F4, F8, F9: working-time settings -----
