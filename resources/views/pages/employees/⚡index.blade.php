@@ -7,6 +7,7 @@ use App\Support\IndonesianId;
 use Carbon\CarbonImmutable;
 use Flux\Flux;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
@@ -75,15 +76,10 @@ new #[Title('Employees')] class extends Component {
         }
     }
 
-    /** Switching the status clears the date that no longer applies (PKWTT: probation, PKWT: end date). */
+    /** Switching the status hides the date that no longer applies; its old errors go with it. */
     public function updatedEmploymentStatus(): void
     {
-        if ($this->employment_status === 'permanent') {
-            $this->contract_end_date = '';
-        } else {
-            $this->probation_end_date = '';
-        }
-        $this->resetValidation(['contract_end_date', 'probation_end_date']);
+        $this->resetValidation(['contract_end_date', 'probation_end_date', 'end_date']);
     }
 
     public function sort(string $column): void
@@ -115,7 +111,8 @@ new #[Title('Employees')] class extends Component {
             ->search(mb_substr($this->search, 0, 100), byNik: Gate::allows('manage-hr'))
             ->when(! $this->showFormer, fn ($q) => $q->current())
             ->when($this->incomplete && Gate::allows('manage-hr'), fn ($q) => $q->incomplete())
-            ->when($this->department, fn ($q) => $q->where('department_id', $this->department))
+            // Only a number can be a department id (?department=abc is a 500 on PostgreSQL otherwise).
+            ->when(ctype_digit($this->department), fn ($q) => $q->where('department_id', (int) $this->department))
             ->when($this->status && array_key_exists($this->status, Employee::STATUSES), fn ($q) => $q->where('employment_status', $this->status))
             ->orderBy($sortBy, $direction)
             ->paginate(10);
@@ -195,6 +192,29 @@ new #[Title('Employees')] class extends Component {
             $this->{$field} = (string) preg_replace('/[\s.\-]/', '', $this->{$field});
         }
         $this->bank_account_name = trim($this->bank_account_name);
+        // Only the date that fits the status is saved. The other one isn't on the screen, so it
+        // must never block saving (PKWTT: probation; PKWT and internship: end date).
+        if ($this->employment_status === 'permanent') {
+            $this->contract_end_date = '';
+        } else {
+            $this->probation_end_date = '';
+        }
+
+        // The UU 27/2026 contract rules run together with the field checks, so every problem
+        // shows at once instead of in two rounds.
+        $this->withValidator(function ($validator) {
+            $validator->after(function ($validator) {
+                if ($validator->errors()->hasAny(['employment_status', 'join_date', 'contract_end_date', 'probation_end_date', 'end_date'])) {
+                    return;
+                }
+                $date = fn (string $d) => $d === '' ? null : CarbonImmutable::parse($d);
+                $errors = EmploymentRules::check($this->employment_status, $date($this->join_date),
+                    $date($this->contract_end_date), $date($this->probation_end_date), $date($this->end_date));
+                foreach ($errors as $field => $message) {
+                    $validator->errors()->add($field, $message);
+                }
+            });
+        });
 
         $validated = $this->validate([
             'employee_number' => ['required', 'string', 'max:20', 'regex:/^[A-Z0-9-]+$/', Rule::unique('employees')->ignore($this->editingId)],
@@ -206,14 +226,14 @@ new #[Title('Employees')] class extends Component {
             'position' => ['required', 'string', 'max:100', self::NO_FORMULA],
             'employment_status' => ['required', Rule::in(array_keys(Employee::STATUSES))],
             // A new hire can be entered before their first day (up to a year ahead).
-            'join_date' => ['required', 'date', 'before_or_equal:'.today()->addYear()->toDateString(), $this->mustCoverAttendance('first')],
-            'end_date' => ['nullable', 'date', 'after_or_equal:join_date', $this->mustCoverAttendance('last')],
+            'join_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.today()->addYear()->toDateString(), $this->mustCoverAttendance('first')],
+            'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:join_date', $this->mustCoverAttendance('last')],
             'base_salary' => ['required', 'integer', 'min:0', 'max:1000000000'],
             'ptkp_status' => ['required', Rule::in(Employee::PTKP)],
-            'probation_end_date' => ['nullable', 'date'],
-            'contract_end_date' => ['nullable', 'date'],
+            'probation_end_date' => ['nullable', 'date_format:Y-m-d'],
+            'contract_end_date' => ['nullable', 'date_format:Y-m-d'],
             'gender' => ['nullable', Rule::in(array_keys(Employee::GENDERS))],
-            'birth_date' => ['nullable', 'date', 'after:1940-01-01', 'before_or_equal:'.today()->subYears(15)->toDateString()],
+            'birth_date' => ['nullable', 'date_format:Y-m-d', 'after:1940-01-01', 'before_or_equal:'.today()->subYears(15)->toDateString()],
             'nik' => ['nullable', 'digits:16', $this->validNik()],
             'npwp' => ['nullable', 'regex:/^\d{15,16}$/'],
             'bpjs_kesehatan_no' => ['nullable', 'digits:13'],
@@ -248,19 +268,17 @@ new #[Title('Employees')] class extends Component {
             }
         }
 
-        // UU 27/2026 contract rules (PKWT length, probation), shared with future imports.
-        $date = fn (?string $d) => $d ? CarbonImmutable::parse($d) : null;
-        $contractErrors = EmploymentRules::check(
-            $validated['employment_status'], $date($validated['join_date']),
-            $date($validated['contract_end_date']), $date($validated['probation_end_date']),
-        );
-        if ($contractErrors) {
-            throw ValidationException::withMessages($contractErrors);
-        }
 
         // No "active" switch: the last working day alone decides whether someone still works
         // here. Clearing it re-activates them.
-        Employee::updateOrCreate(['id' => $this->editingId], $validated);
+        try {
+            Employee::updateOrCreate(['id' => $this->editingId], $validated);
+        } catch (UniqueConstraintViolationException $e) {
+            // Someone else saved the same NIK (or number, email, PIN) a moment ago.
+            throw ValidationException::withMessages(str_contains($e->getMessage(), 'nik_hash')
+                ? ['nik' => 'Another employee already has this NIK.']
+                : ['employee_number' => 'Another employee was just saved with the same number, email or machine PIN. Check them and save again.']);
+        }
 
         Flux::modal('employee-form')->close();
         Flux::toast(variant: 'success', text: $this->editingId ? 'Employee updated.' : 'Employee added.');
@@ -315,9 +333,11 @@ new #[Title('Employees')] class extends Component {
 
                 return;
             }
-            $birth = rescue(fn () => $this->birth_date ? CarbonImmutable::parse($this->birth_date) : null, null, false);
-            if ($birth && $this->gender && ! IndonesianId::nikMatches($value, $birth, $this->gender)) {
-                $fail('Digits 7-12 of the NIK don\'t match the birth date'.($this->gender === 'F' ? ' (for women the day is +40)' : '').'.');
+            // Only a real calendar date is compared (31 Feb gets its own birth date error).
+            $birth = preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $this->birth_date, $m) && checkdate((int) $m[2], (int) $m[3], (int) $m[1])
+                ? CarbonImmutable::parse($this->birth_date) : null;
+            if ($birth && ! IndonesianId::nikMatches($value, $birth, $this->gender ?: null)) {
+                $fail('Digits 7-12 of the NIK don\'t match the birth date'.($this->gender === 'M' ? '.' : ' (for women the day is +40).'));
             }
         };
     }
@@ -390,6 +410,12 @@ new #[Title('Employees')] class extends Component {
             $this->previousPage();
             unset($this->employees);   // the cached (empty) page 2 must not be rendered
         }
+    }
+
+    /** Closing the form (Cancel, Esc, the X) clears it, so no NIK or bank number stays in the page. */
+    public function closeForm(): void
+    {
+        $this->resetForm();
     }
 
     private function resetForm(): void
@@ -516,7 +542,7 @@ new #[Title('Employees')] class extends Component {
 
     @can('manage-hr')
     {{-- Add / edit form --}}
-    <flux:modal name="employee-form" class="w-full max-w-3xl">
+    <flux:modal name="employee-form" class="w-full max-w-3xl" @close="closeForm">
         <form wire:submit="save" class="space-y-6">
             <flux:heading size="lg">{{ $editingId ? 'Edit employee' : 'Add employee' }}</flux:heading>
 
@@ -551,12 +577,14 @@ new #[Title('Employees')] class extends Component {
                 </flux:select>
                 <flux:input wire:model="join_date" type="date" label="Join date" />
 
+                {{-- Each input has its own wire:key: without it Livewire reuses the <input> when the
+                     status changes, and it stays bound to the field it had before. --}}
                 @if ($employment_status === 'permanent')
-                    <flux:input wire:model="probation_end_date" type="date" label="Probation ends" description="Optional. At most 3 months (UU 27/2026)." />
+                    <flux:input wire:key="probation-end" wire:model="probation_end_date" type="date" label="Probation ends" description="Optional. At most 3 months (UU 27/2026)." />
                 @elseif ($employment_status === 'contract')
-                    <flux:input wire:model="contract_end_date" type="date" label="Contract end date" description="PKWT: at most 4 years in total, including extensions. No probation." />
+                    <flux:input wire:key="contract-end" wire:model="contract_end_date" type="date" label="Contract end date" description="PKWT: at most 4 years in total, including extensions. No probation." />
                 @else
-                    <flux:input wire:model="contract_end_date" type="date" label="Internship end date" description="Optional" />
+                    <flux:input wire:key="internship-end" wire:model="contract_end_date" type="date" label="Internship end date" description="Optional. At most 1 year." />
                 @endif
                 <flux:input wire:model="end_date" type="date" label="Last working day" description="Leave empty while employed. Clear it to re-activate someone." />
             </div>
@@ -605,7 +633,7 @@ new #[Title('Employees')] class extends Component {
                 <div>
                     <flux:heading size="lg">Deactivate {{ $this->deleting->name }}?</flux:heading>
                     <flux:text class="mt-2">
-                        This employee has {{ $this->deleting->attendances_count }} attendance records and {{ $this->deleting->punches_count }} scans, so they can't be deleted.
+                        This employee has {{ $this->deleting->attendances_count }} attendance {{ \Illuminate\Support\Str::plural('record', $this->deleting->attendances_count) }} and {{ $this->deleting->punches_count }} {{ \Illuminate\Support\Str::plural('scan', $this->deleting->punches_count) }}, so they can't be deleted.
                         Today becomes their last working day, and their history is kept for payroll and audits.
                     </flux:text>
                 </div>

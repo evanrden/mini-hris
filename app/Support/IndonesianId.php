@@ -33,12 +33,22 @@ final class IndonesianId
             && $sequence !== '0000';
     }
 
-    /** Whether the NIK's birth-date part (digits 7-12) matches the birth date and gender. */
-    public static function nikMatches(string $nik, CarbonInterface $birthDate, string $gender): bool
+    /**
+     * Whether the NIK's birth-date part (digits 7-12) matches the birth date and gender.
+     * With no gender given, either form (day, or day + 40) is accepted.
+     */
+    public static function nikMatches(string $nik, CarbonInterface $birthDate, ?string $gender = null): bool
     {
-        $day = (int) $birthDate->format('j') + ($gender === 'F' ? 40 : 0);
+        if (strlen($nik) !== 16) {
+            return false;
+        }
+        $part = fn (int $plus) => sprintf('%02d', (int) $birthDate->format('j') + $plus).$birthDate->format('my');
 
-        return strlen($nik) === 16 && substr($nik, 6, 6) === sprintf('%02d', $day).$birthDate->format('my');
+        return match ($gender) {
+            'F' => substr($nik, 6, 6) === $part(40),
+            'M' => substr($nik, 6, 6) === $part(0),
+            default => in_array(substr($nik, 6, 6), [$part(0), $part(40)], true),
+        };
     }
 
     /**
@@ -47,6 +57,6 @@ final class IndonesianId
      */
     public static function nikHash(string $nik): string
     {
-        return hash_hmac('sha256', $nik, (string) config('app.key'));
+        return hash_hmac('sha256', $nik, (string) (config('hris.blind_index_key') ?: config('app.key')));
     }
 }

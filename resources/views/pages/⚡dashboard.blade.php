@@ -8,6 +8,8 @@ use Livewire\Attributes\Title;
 use Livewire\Component;
 
 new #[Title('Dashboard')] class extends Component {
+    private const LIST_LIMIT = 8;
+
     #[Computed]
     public function today(): array
     {
@@ -47,14 +49,17 @@ new #[Title('Dashboard')] class extends Component {
     #[Computed]
     public function attention(): array
     {
+        $probation = fn () => Employee::current()->where('employment_status', 'permanent')
+            ->whereDate('probation_end_date', '>=', today()->toDateString())
+            ->whereDate('probation_end_date', '<=', today()->addDays(14)->toDateString())
+            ->whereDate('join_date', '<=', today()->toDateString());
+
         return [
-            'contracts' => Employee::contractEndingWithin(30)->orderBy('contract_end_date')->limit(8)->get(),
-            'probation' => Employee::current()->where('employment_status', 'permanent')
-                ->whereDate('probation_end_date', '>=', today()->toDateString())
-                ->whereDate('probation_end_date', '<=', today()->addDays(14)->toDateString())
-                ->whereDate('join_date', '<=', today()->toDateString())
-                ->orderBy('probation_end_date')->limit(8)->get(),
-            'incomplete' => Employee::current()->incomplete()->count(),
+            'contracts' => Employee::contractEndingWithin(30)->orderBy('contract_end_date')->limit(self::LIST_LIMIT)->get(),
+            'contracts_total' => Employee::contractEndingWithin(30)->count(),
+            'probation' => $probation()->orderBy('probation_end_date')->limit(self::LIST_LIMIT)->get(),
+            'probation_total' => $probation()->count(),
+            'incomplete' => Employee::incomplete()->count(),
         ];
     }
 
@@ -143,19 +148,22 @@ new #[Title('Dashboard')] class extends Component {
             @php $a = $this->attention; @endphp
             <div class="mt-4 grid gap-6 md:grid-cols-3">
                 <div>
-                    <flux:text class="font-medium">Contracts ending (30 days)</flux:text>
+                    <flux:text class="font-medium">Contracts and internships ending (30 days)</flux:text>
                     <div class="mt-2 divide-y divide-zinc-100 dark:divide-zinc-700">
                         @forelse ($a['contracts'] as $e)
                             @php $days = $e->contractDaysLeft(); @endphp
                             <div wire:key="contract-{{ $e->id }}" class="flex items-center justify-between gap-2 py-2 text-sm">
                                 <span class="font-medium">{{ $e->name }}</span>
-                                <span class="tabular-nums {{ $days < 0 ? 'text-red-600 dark:text-red-400' : 'text-zinc-500' }}">
+                                <span class="shrink-0 whitespace-nowrap tabular-nums {{ $days < 0 ? 'text-red-600 dark:text-red-400' : 'text-zinc-500' }}">
                                     {{ $days < 0 ? 'ended '.$e->contract_end_date->format('d M') : ($days === 0 ? 'ends today' : $e->contract_end_date->format('d M').' ('.$days.' '.\Illuminate\Support\Str::plural('day', $days).')') }}
                                 </span>
                             </div>
                         @empty
                             <flux:text class="py-2">None in the next 30 days.</flux:text>
                         @endforelse
+                        @if ($a['contracts_total'] > $a['contracts']->count())
+                            <flux:text class="py-2 text-xs">and {{ $a['contracts_total'] - $a['contracts']->count() }} more</flux:text>
+                        @endif
                     </div>
                 </div>
                 <div>
@@ -164,11 +172,15 @@ new #[Title('Dashboard')] class extends Component {
                         @forelse ($a['probation'] as $e)
                             <div wire:key="probation-{{ $e->id }}" class="flex items-center justify-between gap-2 py-2 text-sm">
                                 <span class="font-medium">{{ $e->name }}</span>
-                                <span class="tabular-nums text-zinc-500">{{ $e->probation_end_date->format('d M') }}</span>
+                                @php $left = (int) today()->diffInDays($e->probation_end_date, false); @endphp
+                                <span class="shrink-0 whitespace-nowrap tabular-nums text-zinc-500">{{ $left === 0 ? 'ends today' : $e->probation_end_date->format('d M').' ('.$left.' '.\Illuminate\Support\Str::plural('day', $left).')' }}</span>
                             </div>
                         @empty
                             <flux:text class="py-2">Nobody's probation ends soon.</flux:text>
                         @endforelse
+                        @if ($a['probation_total'] > $a['probation']->count())
+                            <flux:text class="py-2 text-xs">and {{ $a['probation_total'] - $a['probation']->count() }} more</flux:text>
+                        @endif
                     </div>
                 </div>
                 <div>

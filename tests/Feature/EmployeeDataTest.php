@@ -208,20 +208,26 @@ class EmployeeDataTest extends TestCase
         $this->form(['probation_end_date' => '2026-11-01'])->call('save')->assertHasErrors(['probation_end_date']);
         $this->form(['probation_end_date' => '2027-02-02'])->call('save')->assertHasNoErrors();
 
-        // PKWT: never (UU 27/2026 Pasal 86). The field is set after the status on purpose.
+        // PKWT: never (UU 27/2026 Pasal 86). The field isn't shown for a PKWT, so a value left
+        // in it is dropped, not saved (EmploymentRules still refuses it for other callers).
         $this->form(['email' => 'k@mini-hris.test', 'employment_status' => 'contract', 'contract_end_date' => '2027-11-01', 'probation_end_date' => '2027-01-01'])
-            ->call('save')->assertHasErrors(['probation_end_date']);
+            ->call('save')->assertHasNoErrors();
+        $this->assertNull(Employee::where('email', 'k@mini-hris.test')->first()->probation_end_date);
     }
 
-    public function test_switching_the_status_clears_the_date_that_no_longer_applies(): void
+    public function test_switching_the_status_saves_only_the_date_that_applies(): void
     {
         $this->actingAs(User::factory()->create());
 
         $this->form(['probation_end_date' => '2027-01-15'])
-            ->set('employment_status', 'contract')->assertSet('probation_end_date', '')
+            ->set('employment_status', 'contract')
             ->set('contract_end_date', '2027-11-01')
-            ->set('employment_status', 'permanent')->assertSet('contract_end_date', '')
+            ->set('employment_status', 'permanent')
             ->call('save')->assertHasNoErrors();
+
+        $e = Employee::first();
+        $this->assertSame('2027-01-15', $e->probation_end_date->toDateString());
+        $this->assertNull($e->contract_end_date);
     }
 
     public function test_the_rules_never_change_the_callers_date(): void

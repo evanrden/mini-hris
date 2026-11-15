@@ -37,6 +37,9 @@ class EmployeeSeeder extends Seeder
                 17 => ['employment_status' => 'intern', 'join_date' => $today->addDays(25)->subMonths(6)->addDay()->toDateString(), 'contract_end_date' => $today->addDays(25)->toDateString()],
                 38 => ['employment_status' => 'contract', 'join_date' => $today->subDays(3)->subYear()->addDay()->toDateString(), 'contract_end_date' => $today->subDays(3)->toDateString()],
                 12 => ['employment_status' => 'permanent', 'join_date' => $today->addDays(8)->subMonths(3)->addDay()->toDateString(), 'probation_end_date' => $today->addDays(8)->toDateString()],
+                // New hires whose papers are still coming: one started last week, one starts next week.
+                28 => ['employment_status' => 'permanent', 'join_date' => $today->subDays(6)->toDateString()],
+                31 => ['employment_status' => 'contract', 'join_date' => $today->addDays(7)->toDateString()],
                 default => [],
             };
 

@@ -37,4 +37,11 @@ return [
     */
     'demo' => (bool) env('HRIS_DEMO', false),
 
+    /*
+    | Key for the NIK blind index (employees.nik_hash), used to find and de-duplicate NIKs
+    | without decrypting them. Kept separate from APP_KEY, so rotating APP_KEY doesn't break
+    | NIK search. If you change it, run `php artisan hris:rehash-nik`.
+    */
+    'blind_index_key' => env('HRIS_BLIND_INDEX_KEY'),
+
 ];

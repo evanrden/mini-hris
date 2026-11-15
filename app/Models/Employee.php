@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Date;
 
 /**
@@ -75,16 +76,26 @@ class Employee extends Model
      * ID and bank numbers are personal data (UU PDP 27/2022): encrypted in the database and never
      * included when a model is turned into an array or JSON.
      */
-    protected $hidden = ['nik', 'nik_hash', 'npwp', 'bpjs_kesehatan_no', 'bpjs_ketenagakerjaan_no', 'bank_account_number'];
+    protected $hidden = [
+        'nik', 'nik_hash', 'npwp', 'bpjs_kesehatan_no', 'bpjs_ketenagakerjaan_no', 'bank_name', 'bank_account_number',
+        'bank_account_name', 'birth_date', 'gender',
+    ];
 
-    protected static function booted(): void
+    /**
+     * The NIK is encrypted, and its blind index (nik_hash) is written in the same step. This is
+     * a mutator, not a model event, so seeders (WithoutModelEvents), factories and mass
+     * assignment can't skip it. An empty NIK is stored as null.
+     *
+     * @return Attribute<string|null, string|null>
+     */
+    protected function nik(): Attribute
     {
-        // Keep the blind index in step with the NIK, so uniqueness and NIK search keep working.
-        static::saving(function (Employee $employee) {
-            if ($employee->isDirty('nik')) {
-                $employee->nik_hash = $employee->nik ? IndonesianId::nikHash($employee->nik) : null;
-            }
-        });
+        return Attribute::make(
+            get: fn (?string $value) => $value === null ? null : Crypt::decryptString($value),
+            set: fn (?string $value) => blank($value)
+                ? ['nik' => null, 'nik_hash' => null]
+                : ['nik' => Crypt::encryptString($value), 'nik_hash' => IndonesianId::nikHash($value)],
+        );
     }
 
     /** PTKP codes used by the Indonesian tax office (TK = single, K = married, number = dependants). */
@@ -94,7 +105,6 @@ class Employee extends Model
     {
         return [
             'base_salary' => 'integer',
-            'nik' => 'encrypted',
             'npwp' => 'encrypted',
             'bpjs_kesehatan_no' => 'encrypted',
             'bpjs_ketenagakerjaan_no' => 'encrypted',
@@ -215,7 +225,7 @@ class Employee extends Model
     #[Scope]
     protected function incomplete(Builder $query): void
     {
-        $query->where(function (Builder $q) {
+        $query->current()->where(function (Builder $q) {
             foreach (self::REQUIRED_FOR_PAYROLL as $column => $label) {
                 $q->orWhereNull($column);
             }
