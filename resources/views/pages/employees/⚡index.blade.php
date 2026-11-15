@@ -542,7 +542,7 @@ new #[Title('Employees')] class extends Component {
 
     @can('manage-hr')
     {{-- Add / edit form --}}
-    <flux:modal name="employee-form" class="w-full max-w-3xl" @close="closeForm">
+    <flux:modal name="employee-form" class="w-full max-w-3xl" wire:close="closeForm">
         <form wire:submit="save" class="space-y-6">
             <flux:heading size="lg">{{ $editingId ? 'Edit employee' : 'Add employee' }}</flux:heading>
 

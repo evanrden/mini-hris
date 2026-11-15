@@ -6,6 +6,7 @@ use App\Models\Attendance;
 use App\Models\Employee;
 use App\Support\WorkTime;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 /**
@@ -35,6 +36,24 @@ class AttendanceStats
             'absent' => $workingDay ? $employedIds->diff($rows->pluck('employee_id'))->count() : 0,
             'is_working_day' => $workingDay,
         ];
+    }
+
+    /**
+     * Who is absent on a day: on the payroll, a working day, and no attendance row (no clock in
+     * and no scan). The same rule as forDay()['absent'], so the list and the number always agree.
+     * Null on a day off: nobody is expected then.
+     *
+     * @return Builder<Employee>|null
+     */
+    public function absentQuery(CarbonInterface $day): ?Builder
+    {
+        if (! WorkTime::isWorkingDay($day)) {
+            return null;
+        }
+        $date = $day->toDateString();
+
+        return Employee::employedOn($date)
+            ->whereNotIn('id', Attendance::where('date', $date)->select('employee_id'));
     }
 
     /**

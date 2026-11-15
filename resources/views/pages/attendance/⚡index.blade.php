@@ -28,6 +28,12 @@ new #[Title('Attendance')] class extends Component {
 
     #[Url] public string $date = '';
     public string $employee_id = '';
+    public string $pickerSearch = '';   // narrows the clock-in list: name, employee number or PIN
+
+    /** Lists stay short; typing narrows them down. */
+    private const PICKER_LIMIT = 50;
+
+    private const ABSENT_LIMIT = 60;
 
     /** Import: the uploaded file, the preview of what it will do, and the result after saving. */
     public $file = null;
@@ -69,6 +75,36 @@ new #[Title('Attendance')] class extends Component {
         $this->resetPage();
     }
 
+    /** The previous/next day buttons. The date never goes past today. */
+    public function shiftDay(int $days): void
+    {
+        // Read $this->date, not the cached $this->day: using a #[Computed] value here keeps it
+        // (and isToday, stats) cached for this render, so the page would still show the old day.
+        $this->date = $this->normaliseDate(CarbonImmutable::parse($this->date)->addDays($days <=> 0)->toDateString());
+        $this->resetPage();
+    }
+
+    public function goToday(): void
+    {
+        $this->date = today()->toDateString();
+        $this->resetPage();
+    }
+
+    /** One match: pick it. If the chosen person no longer matches, clear the choice. */
+    public function updatedPickerSearch(): void
+    {
+        $this->pickerSearch = mb_substr($this->pickerSearch, 0, 60);
+        unset($this->employees);
+        $ids = $this->employees->pluck('id')->map(fn ($id) => (string) $id);
+
+        if ($ids->count() === 1 && trim($this->pickerSearch) !== '') {
+            $this->employee_id = $ids->first();
+        } elseif (! $ids->contains($this->employee_id)) {
+            $this->employee_id = '';
+        }
+        $this->resetValidation('employee_id');
+    }
+
     private function normaliseDate(?string $value): string
     {
         try {
@@ -93,11 +129,51 @@ new #[Title('Attendance')] class extends Component {
         return $this->day->isToday();
     }
 
-    /** People who can clock in today: active, already joined, not past their last day. */
+    /** People who can clock in today (joined, not past their last day), narrowed by the search. */
     #[Computed]
     public function employees()
     {
-        return Employee::employedOn(today())->orderBy('name')->get(['id', 'name', 'employee_number']);
+        return $this->pickerQuery()->orderBy('name')->limit(self::PICKER_LIMIT)->get(['id', 'name', 'employee_number']);
+    }
+
+    #[Computed]
+    public function employeesTotal(): int
+    {
+        return $this->pickerQuery()->count();
+    }
+
+    private function pickerQuery()
+    {
+        return Employee::employedOn(today())->search(trim($this->pickerSearch));
+    }
+
+    /** Today's clock in and out per employee, to show "in 07:58" or "done" in the picker. */
+    #[Computed]
+    public function todayTimes(): array
+    {
+        return Attendance::where('date', today()->toDateString())->toBase()
+            ->get(['employee_id', 'clock_in', 'clock_out'])
+            ->mapWithKeys(fn (object $r) => [(int) $r->employee_id => $r->clock_out
+                ? 'done '.substr((string) $r->clock_out, 11, 5)
+                : 'in '.substr((string) $r->clock_in, 11, 5)])
+            ->all();
+    }
+
+    /** Absent (past days) or not clocked in yet (today); empty on a day off. */
+    #[Computed]
+    public function absent()
+    {
+        return app(AttendanceStats::class)->absentQuery($this->day)
+            ?->with('department:id,name')->orderBy('name')->limit(self::ABSENT_LIMIT)
+            ->get(['id', 'name', 'employee_number', 'department_id']) ?? collect();
+    }
+
+    /** The "Clock in" button next to someone on the not-clocked-in list. */
+    public function quickClockIn(int $id, AttendanceClock $clock): void
+    {
+        $this->authorize('manage-hr');
+        $this->employee_id = (string) $id;
+        $this->clockIn($clock);
     }
 
     #[Computed]
@@ -155,7 +231,7 @@ new #[Title('Attendance')] class extends Component {
             ? "{$employee->name} clocked in at {$row->clock_in->format('H:i')}, {$row->minutesLate()} min late."
             : "{$employee->name} clocked in at {$row->clock_in->format('H:i')}.");
 
-        $this->reset('employee_id');
+        $this->reset('employee_id', 'pickerSearch');
     }
 
     public function clockOut(AttendanceClock $clock): void
@@ -177,7 +253,7 @@ new #[Title('Attendance')] class extends Component {
         };
 
         if ($status === 'ok') {
-            $this->reset('employee_id');
+            $this->reset('employee_id', 'pickerSearch');
         }
     }
 
@@ -269,7 +345,7 @@ new #[Title('Attendance')] class extends Component {
 
         Flux::toast(
             variant: 'success',
-            text: ($result['created'] + $result['updated']).' rows saved'.($result['skipped'] ? ", {$result['skipped']} existing rows kept." : '.'),
+            text: ($n = $result['created'] + $result['updated']).' '.\Illuminate\Support\Str::plural('row', $n).' saved'.($result['skipped'] ? ", {$result['skipped']} existing rows kept." : '.'),
         );
 
         unset($this->attendances, $this->stats);   // refresh the list below
@@ -307,9 +383,14 @@ new #[Title('Attendance')] class extends Component {
             </flux:text>
         </div>
         <div class="flex flex-wrap items-center gap-2">
+            <flux:button icon="chevron-left" wire:click="shiftDay(-1)" aria-label="Previous day" />
             <div class="w-44">
                 <flux:input wire:model.live="date" type="date" :max="today()->toDateString()" aria-label="Date" />
             </div>
+            <flux:button icon="chevron-right" wire:click="shiftDay(1)" :disabled="$this->isToday" aria-label="Next day" />
+            @unless ($this->isToday)
+                <flux:button wire:click="goToday">Today</flux:button>
+            @endunless
             <flux:dropdown>
                 <flux:button icon="arrow-down-tray" icon:trailing="chevron-down">Export</flux:button>
                 <flux:menu>
@@ -327,12 +408,12 @@ new #[Title('Attendance')] class extends Component {
         <flux:callout variant="danger" icon="exclamation-triangle" :heading="'Export failed: '.session('export_error')" />
     @endif
 
-    <div class="grid grid-cols-2 gap-3 md:grid-cols-4" wire:loading.class="opacity-50" wire:loading.attr="aria-busy" wire:target="date">
+    <div class="grid grid-cols-2 gap-3 md:grid-cols-4" wire:loading.class="opacity-50" wire:loading.attr="aria-busy" wire:target="date,shiftDay,goToday">
         @foreach ([
             ['Present', $this->stats['present'], 'text-zinc-800 dark:text-white'],
             ['Late', $this->stats['late'], 'text-red-600 dark:text-red-400'],
             [$this->isToday ? 'Still working' : 'No clock out', $this->stats['working'], 'text-blue-600 dark:text-blue-400'],
-            [$this->stats['is_working_day'] ? 'Absent' : 'Absent (day off)', $this->stats['is_working_day'] ? $this->stats['absent'] : '–', 'text-zinc-500'],
+            [! $this->stats['is_working_day'] ? 'Absent (day off)' : ($this->isToday ? 'Not clocked in yet' : 'Absent'), $this->stats['is_working_day'] ? $this->stats['absent'] : '–', 'text-zinc-500'],
         ] as [$label, $value, $color])
             <div class="rounded-xl border border-zinc-200 p-4 dark:border-zinc-700">
                 <flux:text>{{ $label }}</flux:text>
@@ -344,12 +425,16 @@ new #[Title('Attendance')] class extends Component {
     @if ($this->isToday && auth()->user()->can('manage-hr'))
         <div class="rounded-xl border border-zinc-200 p-4 dark:border-zinc-700">
             <div class="flex flex-wrap items-end gap-3">
-                <div class="min-w-64 flex-1">
-                    <flux:select wire:model="employee_id" label="Employee" placeholder="Choose an employee">
+                <div class="min-w-64 flex-1 space-y-2">
+                    <flux:input wire:model.live.debounce.250ms="pickerSearch" icon="magnifying-glass" label="Employee" placeholder="Type a name, employee number or machine PIN" maxlength="60" clearable />
+                    <flux:select wire:model="employee_id" aria-label="Choose the employee" :placeholder="$this->employeesTotal ? 'Choose from '.$this->employeesTotal.' '.\Illuminate\Support\Str::plural('employee', $this->employeesTotal) : 'Nobody matches'">
                         @foreach ($this->employees as $e)
-                            <flux:select.option value="{{ $e->id }}">{{ $e->name }} ({{ $e->employee_number }})</flux:select.option>
+                            <flux:select.option wire:key="pick-{{ $e->id }}" value="{{ $e->id }}">{{ $e->name }} ({{ $e->employee_number }}){{ isset($this->todayTimes[$e->id]) ? ' · '.$this->todayTimes[$e->id] : '' }}</flux:select.option>
                         @endforeach
                     </flux:select>
+                    @if ($this->employeesTotal > $this->employees->count())
+                        <flux:text class="text-xs">Showing {{ $this->employees->count() }} of {{ $this->employeesTotal }}. Type more of the name to narrow it down.</flux:text>
+                    @endif
                 </div>
                 <flux:button variant="primary" icon="arrow-right-end-on-rectangle" wire:click="clockIn">Clock in</flux:button>
                 <flux:button icon="arrow-right-start-on-rectangle" wire:click="clockOut">Clock out</flux:button>
@@ -358,7 +443,7 @@ new #[Title('Attendance')] class extends Component {
         </div>
     @endif
 
-    <div wire:loading.class="opacity-50" wire:loading.attr="aria-busy" wire:target="date">
+    <div wire:loading.class="opacity-50" wire:loading.attr="aria-busy" wire:target="date,shiftDay,goToday">
         <flux:table :paginate="$this->attendances">
             <flux:table.columns>
                 <flux:table.column>Employee</flux:table.column>
@@ -397,12 +482,42 @@ new #[Title('Attendance')] class extends Component {
                     </flux:table.row>
                 @empty
                     <flux:table.row>
-                        <flux:table.cell colspan="6" class="py-10 text-center text-zinc-500">Nobody has clocked in on this day.</flux:table.cell>
+                        <flux:table.cell colspan="6" class="py-10 text-center text-zinc-500">{{ $this->stats['is_working_day'] ? 'Nobody has clocked in on this day.' : 'Day off: nobody is expected to work.' }}</flux:table.cell>
                     </flux:table.row>
                 @endforelse
             </flux:table.rows>
         </flux:table>
     </div>
+
+    {{-- Who should have worked but has no clock in or scan (Alpa). Leave and sick days come with the leave step. --}}
+    @if ($this->stats['is_working_day'] && $this->stats['absent'] > 0)
+        <div class="rounded-xl border border-zinc-200 p-4 dark:border-zinc-700" wire:loading.class="opacity-50" wire:target="date,shiftDay,goToday">
+            <flux:heading size="lg">{{ $this->isToday ? 'Not clocked in yet' : 'Absent' }} ({{ $this->stats['absent'] }})</flux:heading>
+            <flux:text class="mt-1 text-xs">
+                {{ $this->isToday
+                    ? 'On the payroll today, but no clock in or fingerprint scan yet.'
+                    : 'On the payroll this working day, with no clock in or fingerprint scan. Approved leave and sick days will show here once leave is built.' }}
+            </flux:text>
+            <div class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                @foreach ($this->absent as $e)
+                    <div wire:key="absent-{{ $e->id }}" class="flex items-center justify-between gap-2 rounded-lg bg-zinc-50 px-3 py-2 text-sm dark:bg-zinc-700/40">
+                        <div class="min-w-0">
+                            <div class="truncate font-medium text-zinc-800 dark:text-white">{{ $e->name }}</div>
+                            <div class="truncate text-xs text-zinc-500"><span class="font-mono">{{ $e->employee_number }}</span> &middot; {{ $e->department?->name }}</div>
+                        </div>
+                        @if ($this->isToday)
+                            @can('manage-hr')
+                                <flux:button size="xs" wire:click="quickClockIn({{ $e->id }})" aria-label="Clock in {{ $e->name }}">Clock in</flux:button>
+                            @endcan
+                        @endif
+                    </div>
+                @endforeach
+            </div>
+            @if ($this->stats['absent'] > $this->absent->count())
+                <flux:text class="mt-2 text-xs">and {{ $this->stats['absent'] - $this->absent->count() }} more</flux:text>
+            @endif
+        </div>
+    @endif
 
     @can('manage-hr')
     {{-- Import from Excel/CSV, e.g. a fingerprint machine export. Two steps: check, then save. --}}
