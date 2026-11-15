@@ -13,6 +13,11 @@ class EmployeeSeeder extends Seeder
      * Three of them have already left, so the "former employees" view has something to show.
      * #34 left last week, so their final weeks of attendance are still in the demo history.
      * Machine PINs are the employee number's digits (EMP-0012 => 12), as many companies do.
+     *
+     * A few are set up so the dashboard's "Needs attention" card has real cases to show:
+     * a PKWT ending in 12 days, an internship ending in 25 days, a PKWT that ended 3 days ago
+     * with no decision yet, a probation ending in 8 days, and two new hires whose ID, BPJS and
+     * bank papers haven't been entered yet.
      */
     public function run(): void
     {
@@ -22,13 +27,24 @@ class EmployeeSeeder extends Seeder
             $factory = match ($i) {
                 9, 23 => Employee::factory()->left(),
                 34 => Employee::factory()->left(today()->subWeekdays(5)->toDateString()),
+                28, 31 => Employee::factory()->withoutPersonalData(),
                 default => Employee::factory(),
+            };
+
+            $today = today()->toImmutable();
+            $special = match ($i) {
+                5 => ['employment_status' => 'contract', 'join_date' => $today->addDays(12)->subYears(2)->addDay()->toDateString(), 'contract_end_date' => $today->addDays(12)->toDateString()],
+                17 => ['employment_status' => 'intern', 'join_date' => $today->addDays(25)->subMonths(6)->addDay()->toDateString(), 'contract_end_date' => $today->addDays(25)->toDateString()],
+                38 => ['employment_status' => 'contract', 'join_date' => $today->subDays(3)->subYear()->addDay()->toDateString(), 'contract_end_date' => $today->subDays(3)->toDateString()],
+                12 => ['employment_status' => 'permanent', 'join_date' => $today->addDays(8)->subMonths(3)->addDay()->toDateString(), 'probation_end_date' => $today->addDays(8)->toDateString()],
+                default => [],
             };
 
             $factory->create([
                 'employee_number' => sprintf('EMP-%04d', $i),
                 'machine_pin' => (string) $i,
                 'department_id' => $departments->random()->id,
+                ...$special,
             ]);
         }
     }
