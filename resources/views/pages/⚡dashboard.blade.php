@@ -77,7 +77,7 @@ new #[Title('Dashboard')] class extends Component {
         <flux:text class="mt-1">
             {{ today()->translatedFormat('l, d F Y') }}
             @unless ($this->today['is_working_day'])
-                <flux:badge size="sm" color="zinc" class="ml-1">Day off</flux:badge>
+                <flux:badge size="sm" color="zinc" class="ml-1">{{ \App\Support\WorkTime::dayOffReason(today()) }}</flux:badge>
             @endunless
         </flux:text>
     </div>

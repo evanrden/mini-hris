@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use App\Models\Holiday;
+use App\Services\HolidayCalendar;
 use Carbon\CarbonInterface;
 use InvalidArgumentException;
 
@@ -48,12 +50,32 @@ final class WorkTime
         return $days ?: [1, 2, 3, 4, 5];
     }
 
-    /** Working day by the weekly pattern. Public holidays come with the holiday calendar. */
+    /**
+     * A working day: in the weekly pattern (HRIS_WORK_DAYS) and not a holiday (national holiday,
+     * cuti bersama unless HRIS_CUTI_BERSAMA_OFF=false, or a company holiday). Nobody is absent
+     * or late on any other day.
+     */
     public static function isWorkingDay(CarbonInterface|string $day): bool
     {
         $timestamp = $day instanceof CarbonInterface ? $day->getTimestamp() : (int) strtotime((string) $day);
 
-        return in_array((int) date('N', $timestamp), self::workDays(), true);
+        return in_array((int) date('N', $timestamp), self::workDays(), true)
+            && ! app(HolidayCalendar::class)->isDayOff(date('Y-m-d', $timestamp));
+    }
+
+    /** Why nobody is expected to work, e.g. "National holiday: Proklamasi Kemerdekaan"; null on a working day. */
+    public static function dayOffReason(CarbonInterface|string $day): ?string
+    {
+        $timestamp = $day instanceof CarbonInterface ? $day->getTimestamp() : (int) strtotime((string) $day);
+        $date = date('Y-m-d', $timestamp);
+        $calendar = app(HolidayCalendar::class);
+
+        $holiday = $calendar->find($date);
+        if ($holiday !== null && $calendar->isDayOff($date)) {
+            return (Holiday::TYPES[$holiday['type']] ?? 'Holiday').': '.$holiday['name'];
+        }
+
+        return in_array((int) date('N', $timestamp), self::workDays(), true) ? null : 'Weekly day off';
     }
 
     /**

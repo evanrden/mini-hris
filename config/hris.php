@@ -38,6 +38,13 @@ return [
     'demo' => (bool) env('HRIS_DEMO', false),
 
     /*
+    | Cuti bersama (joint leave days from the SKB 3 Menteri) as a day off for everyone. Private
+    | companies decide this themselves; set false if you work through them. Since 28 Oct 2026
+    | cuti bersama no longer reduces annual leave (UU 27/2026 Pasal 118(6)).
+    */
+    'cuti_bersama_off' => (bool) env('HRIS_CUTI_BERSAMA_OFF', true),
+
+    /*
     | Key for the NIK blind index (employees.nik_hash), used to find and de-duplicate NIKs
     | without decrypting them. Kept separate from APP_KEY, so rotating APP_KEY doesn't break
     | NIK search. If you change it, run `php artisan hris:rehash-nik`.

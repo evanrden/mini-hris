@@ -374,7 +374,7 @@ new #[Title('Attendance')] class extends Component {
             <flux:text class="mt-1">
                 {{ $this->day->translatedFormat('l, d F Y') }}
                 @unless ($this->stats['is_working_day'])
-                    <flux:badge size="sm" color="zinc" class="ml-1">Day off</flux:badge>
+                    <flux:badge size="sm" color="zinc" class="ml-1">{{ \App\Support\WorkTime::dayOffReason($this->day) }}</flux:badge>
                 @endunless
                 &middot; office hours {{ config('hris.work_start') }}&ndash;{{ config('hris.work_end') }}
                 @if (config('hris.late_tolerance_minutes'))
@@ -482,7 +482,7 @@ new #[Title('Attendance')] class extends Component {
                     </flux:table.row>
                 @empty
                     <flux:table.row>
-                        <flux:table.cell colspan="6" class="py-10 text-center text-zinc-500">{{ $this->stats['is_working_day'] ? 'Nobody has clocked in on this day.' : 'Day off: nobody is expected to work.' }}</flux:table.cell>
+                        <flux:table.cell colspan="6" class="py-10 text-center text-zinc-500">{{ $this->stats['is_working_day'] ? 'Nobody has clocked in on this day.' : \App\Support\WorkTime::dayOffReason($this->day).'. Nobody is expected to work.' }}</flux:table.cell>
                     </flux:table.row>
                 @endforelse
             </flux:table.rows>

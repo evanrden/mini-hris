@@ -113,10 +113,10 @@ class WaterfallFixesTest extends TestCase
     {
         $this->employee('EMP-0001');
 
-        Livewire::test('pages::attendance.index')->set('date', '2026-11-08')->assertSee('Day off')->assertSee('Absent (day off)');
+        Livewire::test('pages::attendance.index')->set('date', '2026-11-08')->assertSee('Weekly day off')->assertSee('Absent (day off)');
 
         $this->travelTo(now()->setDate(2026, 11, 8)->setTime(10, 0));
-        Livewire::test('pages::dashboard')->assertSee('Day off')->assertSee('Not clocked in (day off)');
+        Livewire::test('pages::dashboard')->assertSee('Weekly day off')->assertSee('Not clocked in (day off)');
     }
 
     // ----- B3: clock in/out in the app and machine uploads work together -----

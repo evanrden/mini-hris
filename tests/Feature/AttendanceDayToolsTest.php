@@ -78,7 +78,7 @@ class AttendanceDayToolsTest extends TestCase
 
         Livewire::test('pages::attendance.index')->set('date', '2026-11-08')   // Sunday
             ->assertDontSee('Budi Alpa')
-            ->assertSee('Day off: nobody is expected to work.');
+            ->assertSee('Weekly day off. Nobody is expected to work.');
         $this->assertNull(app(AttendanceStats::class)->absentQuery(CarbonImmutable::parse('2026-11-08')));
     }
 
