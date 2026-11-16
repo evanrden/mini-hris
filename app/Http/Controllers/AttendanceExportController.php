@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\AttendanceSpreadsheet;
+use App\Services\MonthlyRecap;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -56,6 +57,21 @@ class AttendanceExportController extends Controller
             : 'attendance-'.$from->toDateString().'-to-'.$to->toDateString().'.xlsx';
 
         return response()->download($sheet->export($from, $to), $name)->deleteFileAfterSend();
+    }
+
+    /** The monthly recap as Excel: ?month=YYYY-MM (default this month), optional &department=id. */
+    public function recap(Request $request, AttendanceSpreadsheet $sheet, MonthlyRecap $recap): BinaryFileResponse|RedirectResponse
+    {
+        $month = (string) $request->query('month', today()->format('Y-m'));
+        $valid = preg_match('/^(\d{4})-(\d{2})$/', $month, $m) && checkdate((int) $m[2], 1, (int) $m[1]) && $month <= today()->format('Y-m');
+        if (! $valid) {
+            return redirect()->route('attendance.recap')->with('export_error', 'Choose a month like 2026-11 that is not in the future.');
+        }
+
+        $department = $request->query('department');
+        $data = $recap->forMonth(CarbonImmutable::parse($month.'-01'), is_string($department) && ctype_digit($department) ? (int) $department : null);
+
+        return response()->download($sheet->exportRecap($data), "attendance-recap-{$month}.xlsx")->deleteFileAfterSend();
     }
 
     public function template(AttendanceSpreadsheet $sheet): BinaryFileResponse

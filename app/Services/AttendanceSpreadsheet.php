@@ -62,6 +62,8 @@ class AttendanceSpreadsheet
     public function export(CarbonImmutable $from, CarbonImmutable $to): string
     {
         return $this->writeXlsx(function (XlsxWriter $writer) use ($from, $to) {
+            /** @var array<string, array{working: bool, start: int|false, tolerance: int}> $rules */
+            $rules = [];
             $writer->addRow($this->headerRow(['Employee number', 'Name', 'Department', 'Date', 'Clock in', 'Clock out', 'Hours', 'Late (min)', 'Status']));
 
             DB::table('attendances as a')
@@ -73,11 +75,13 @@ class AttendanceSpreadsheet
                 // One streamed query. chunk() would re-run the query with a growing OFFSET for
                 // every 2,000 rows, which gets slower and slower on big ranges.
                 ->cursor()
-                ->each(function (object $r) use ($writer) {
+                ->each(function (object $r) use ($writer, &$rules) {
                     $date = substr((string) $r->date, 0, 10);
                     $in = (string) $r->clock_in;
                     $out = $r->clock_out === null ? null : (string) $r->clock_out;
-                    $late = WorkTime::lateMinutes($date, $in);
+                    // The day's rules once per date (rows come sorted by date), not per row.
+                    $rules[$date] ??= WorkTime::dayRules($date);
+                    $late = WorkTime::lateFromRules($rules[$date], $in);
                     $hours = WorkTime::hoursWorked($in, $out);
 
                     $writer->addRow(new Row([
@@ -98,6 +102,56 @@ class AttendanceSpreadsheet
                     ]));
                 });
         }, [1 => 16, 2 => 28, 3 => 26, 4 => 12, 5 => 12, 6 => 12, 7 => 12, 8 => 12, 9 => 14]);
+    }
+
+    /**
+     * The monthly recap as Excel, in the layout HR uses for payroll: one row per employee,
+     * a column per day (1-31) with the daily code, then the totals and a legend.
+     *
+     * @param  array{month: CarbonImmutable, until: ?CarbonImmutable, days: list<array{day: int, date: string, working: bool, counted: bool}>, rows: list<array<string, mixed>>}  $recap  from MonthlyRecap::forMonth()
+     */
+    public function exportRecap(array $recap): string
+    {
+        $days = array_column($recap['days'], 'day');
+        $widths = [1 => 14.0, 2 => 28.0, 3 => 22.0];
+        foreach (array_keys($days) as $i) {
+            $widths[4 + $i] = 4.0;
+        }
+        foreach (range(4 + count($days), 12 + count($days)) as $column) {
+            $widths[$column] = 11.0;
+        }
+
+        return $this->writeXlsx(function (XlsxWriter $writer) use ($recap, $days) {
+            $title = 'Attendance recap '.$recap['month']->translatedFormat('F Y')
+                .($recap['until'] ? ' (counted up to '.$recap['until']->translatedFormat('d M Y').')' : ' (nothing counted yet)');
+            $writer->addRow(Row::fromValuesWithStyle([$title], new Style(fontBold: true)));
+
+            $writer->addRow($this->headerRow([
+                'Employee number', 'Name', 'Department', ...array_map('strval', $days),
+                'Work days', 'Present (H)', 'Late (T)', 'Late (min)', 'Absent (A)', 'Day off worked (L)', 'No clock out', 'Hours', 'Rate %',
+            ]));
+
+            foreach ($recap['rows'] as $r) {
+                $writer->addRow(new Row([
+                    $this->safeText($r['employee']->employee_number),
+                    $this->safeText($r['employee']->name),
+                    $this->safeText($r['employee']->department?->name),
+                    ...array_map(fn (int $day) => new StringCell($r['codes'][$day] ?? '', null), $days),
+                    Cell::fromValue($r['work_days']),
+                    Cell::fromValue($r['present']),
+                    Cell::fromValue($r['late_count']),
+                    Cell::fromValue($r['late_minutes']),
+                    Cell::fromValue($r['absent']),
+                    Cell::fromValue($r['worked_off']),
+                    Cell::fromValue($r['no_clock_out']),
+                    Cell::fromValue($r['hours']),
+                    Cell::fromValue($r['rate'] ?? ''),
+                ]));
+            }
+
+            $writer->addRow(new Row([]));
+            $writer->addRow(Row::fromValues(['Legend: H present, T late, A absent (alpa), L worked on a day off, - day off. Holidays follow the SKB 3 Menteri calendar.']));
+        }, $widths);
     }
 
     /**

@@ -27,8 +27,11 @@
                 </flux:sidebar.group>
 
                 <flux:sidebar.group :heading="__('Time')" class="grid">
-                    <flux:sidebar.item icon="clock" :href="route('attendance.index')" :current="request()->routeIs('attendance.*')" wire:navigate>
+                    <flux:sidebar.item icon="clock" :href="route('attendance.index')" :current="request()->routeIs('attendance.index')" wire:navigate>
                         {{ __('Attendance') }}
+                    </flux:sidebar.item>
+                    <flux:sidebar.item icon="table-cells" :href="route('attendance.recap')" :current="request()->routeIs('attendance.recap')" wire:navigate>
+                        {{ __('Monthly recap') }}
                     </flux:sidebar.item>
                     <flux:sidebar.item icon="calendar-days" :href="route('holidays.index')" :current="request()->routeIs('holidays.*')" wire:navigate>
                         {{ __('Holidays') }}

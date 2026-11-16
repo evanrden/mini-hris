@@ -20,6 +20,9 @@ final class WorkTime
     /** @var array<string, list<int>> parsed HRIS_WORK_DAYS, per raw value (the export asks per row) */
     private static array $workDays = [];
 
+    /** @var array<string, string> parsed HRIS_WORK_START, per raw value */
+    private static array $startTimes = [];
+
     /**
      * ISO weekday numbers that are working days (1 = Monday ... 7 = Sunday). HRIS_WORK_DAYS is a
      * list like "1,2,3,4,5" or a range like "1-6"; anything else in it is ignored.
@@ -84,7 +87,13 @@ final class WorkTime
      */
     public static function startTime(): string
     {
-        $raw = trim((string) config('hris.work_start'));
+        $raw = (string) config('hris.work_start');
+
+        return self::$startTimes[$raw] ??= self::parseStartTime(trim($raw));
+    }
+
+    private static function parseStartTime(string $raw): string
+    {
         if (! preg_match('/^(\d{1,2})[:.](\d{2})(?:[:.]\d{2})?$/', $raw, $m) || (int) $m[1] > 23 || (int) $m[2] > 59) {
             throw new InvalidArgumentException("HRIS_WORK_START must be a time like 08:00, not \"{$raw}\".");
         }
@@ -103,19 +112,42 @@ final class WorkTime
      */
     public static function lateMinutes(string $date, string $clockIn): int
     {
-        if (! self::isWorkingDay($date)) {
-            return 0;
-        }
+        return self::lateFromRules(self::dayRules($date), $clockIn);
+    }
 
-        $start = strtotime($date.' '.self::startTime());
+    /**
+     * Everything lateMinutes() needs to know about one day, worked out once. A monthly recap or
+     * export calls this once per date and lateFromRules() per row: reading the settings for
+     * each of 20,000 rows made a 1,000-person month take seconds.
+     *
+     * @return array{working: bool, start: int|false, tolerance: int}
+     */
+    public static function dayRules(string $date): array
+    {
+        $working = self::isWorkingDay($date);
+
+        return [
+            'working' => $working,
+            // Only parsed on working days, like before: a day off never needs the start time.
+            'start' => $working ? strtotime($date.' '.self::startTime()) : false,
+            'tolerance' => (int) config('hris.late_tolerance_minutes'),
+        ];
+    }
+
+    /**
+     * @param  array{working: bool, start: int|false, tolerance: int}  $rules  from dayRules() for the same date
+     * @param  string  $clockIn  Y-m-d H:i:s
+     */
+    public static function lateFromRules(array $rules, string $clockIn): int
+    {
         $in = strtotime(substr($clockIn, 0, 16));   // drop the seconds
-        if ($start === false || $in === false) {
+        if (! $rules['working'] || $rules['start'] === false || $in === false) {
             return 0;
         }
 
-        $minutes = intdiv($in - $start, 60);
+        $minutes = intdiv($in - $rules['start'], 60);
 
-        return $minutes > (int) config('hris.late_tolerance_minutes') ? $minutes : 0;
+        return $minutes > $rules['tolerance'] ? $minutes : 0;
     }
 
     /** Hours between clock in and clock out, 1 decimal. Null without a clock out. */

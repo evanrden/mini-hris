@@ -11,6 +11,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::livewire('employees', 'pages::employees.index')->name('employees.index');
     Route::livewire('departments', 'pages::departments.index')->name('departments.index');
     Route::livewire('attendance', 'pages::attendance.index')->name('attendance.index');
+    Route::livewire('attendance/recap', 'pages::attendance.recap')->name('attendance.recap');
+    Route::get('attendance/recap/export', [AttendanceExportController::class, 'recap'])->middleware('throttle:20,1')->name('attendance.recap.export');
     Route::livewire('holidays', 'pages::holidays.index')->name('holidays.index');
     Route::get('attendance/export', [AttendanceExportController::class, 'export'])->middleware('throttle:20,1')->name('attendance.export');
     Route::get('attendance/template', [AttendanceExportController::class, 'template'])->middleware('throttle:20,1')->name('attendance.template');

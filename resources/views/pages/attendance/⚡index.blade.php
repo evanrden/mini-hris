@@ -391,6 +391,7 @@ new #[Title('Attendance')] class extends Component {
             @unless ($this->isToday)
                 <flux:button wire:click="goToday">Today</flux:button>
             @endunless
+            <flux:button icon="table-cells" :href="route('attendance.recap', ['month' => $this->day->format('Y-m')])" wire:navigate>Monthly recap</flux:button>
             <flux:dropdown>
                 <flux:button icon="arrow-down-tray" icon:trailing="chevron-down">Export</flux:button>
                 <flux:menu>
