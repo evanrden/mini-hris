@@ -23,7 +23,7 @@ use OpenSpout\Reader\XLSX\Reader;
 use Tests\TestCase;
 
 /**
- * Fixes from the waterfall review (docs/research/08, 09, 10), batch A.
+ * Fixes from the waterfall review (requirements, design, testing), batch A.
  * B1..B16 are implementation findings in 09, M01..M28 the mutation results in 10.
  *
  * The clock is fixed at Tuesday 2026-11-10 12:00 unless a test moves it.

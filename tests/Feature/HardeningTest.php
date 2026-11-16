@@ -11,7 +11,7 @@ use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyExceptio
 use Livewire\Livewire;
 use Tests\TestCase;
 
-/** Tests for the fixes from the code review after step 3 (docs/research/04-code-review-steps-1-3.md). */
+/** Tests for the fixes from the code review after step 3. */
 class HardeningTest extends TestCase
 {
     use RefreshDatabase;

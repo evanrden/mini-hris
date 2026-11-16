@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\DB;
  * In the running month the recap counts up to yesterday: today isn't over yet.
  *
  * Plain rows and integer maths, no models per attendance: a month for 1,000 people is 20,000+
- * rows (docs/research/09).
+ * rows.
  *
  * @phpstan-type RecapRow array{employee: Employee, codes: array<int, string>, work_days: int, present: int,
  *     late_count: int, late_minutes: int, absent: int, worked_off: int, no_clock_out: int, hours: float, rate: ?int}

@@ -15,7 +15,7 @@ use Livewire\Livewire;
 use Tests\TestCase;
 
 /**
- * Fixes from review 4 (docs/research/13): the code bug hunt, the end-to-end check and the
+ * Fixes from the fourth review round: the code bug hunt, the end-to-end check and the
  * browser click-through after Batch C1. Test clock: Tue 10 Nov 2026.
  */
 class C1ReviewFixesTest extends TestCase

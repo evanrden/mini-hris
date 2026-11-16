@@ -15,7 +15,7 @@ use Livewire\Livewire;
 use Tests\TestCase;
 
 /**
- * Tests for the fixes from the second code review (docs/research/07-code-review-2-after-step-3.5.md).
+ * Tests for the fixes from the second code review.
  * N1..N16 and T1..T6 refer to the findings in that report.
  *
  * The clock is fixed at Tuesday 2026-11-10 12:00 so nothing depends on the real date.
