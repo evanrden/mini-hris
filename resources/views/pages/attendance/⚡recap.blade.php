@@ -85,12 +85,13 @@ new #[Title('Monthly recap')] class extends Component {
     @php
         $r = $this->recap;
         $t = $r['totals'];
+        // "!" so the code colours win over the table cell's own text colour.
         $codeColor = fn (string $c) => match ($c) {
-            'H' => 'text-green-700 dark:text-green-400',
-            'T' => 'font-semibold text-red-600 dark:text-red-400',
-            'A' => 'font-semibold text-zinc-900 bg-zinc-200 dark:bg-zinc-600 dark:text-white',
-            'L' => 'text-blue-600 dark:text-blue-400',
-            default => 'text-zinc-400',
+            'H' => 'text-green-700! dark:text-green-400!',
+            'T' => 'font-semibold text-red-600! dark:text-red-400!',
+            'A' => 'font-semibold text-zinc-900! bg-zinc-200! dark:bg-zinc-600! dark:text-white!',
+            'L' => 'text-blue-600! dark:text-blue-400!',
+            default => 'text-zinc-400!',
         };
     @endphp
     <div class="flex flex-wrap items-end justify-between gap-4">
@@ -150,7 +151,7 @@ new #[Title('Monthly recap')] class extends Component {
                 <flux:table.column class="sticky left-0 z-10 bg-white dark:bg-zinc-800">Employee</flux:table.column>
                 @if ($showDays)
                     @foreach ($r['days'] as $day)
-                        <flux:table.column align="center" class="px-0! text-xs {{ $day['working'] ? '' : 'text-zinc-400' }}">{{ $day['day'] }}</flux:table.column>
+                        <flux:table.column align="center" class="w-7 min-w-7 px-0! text-xs tabular-nums {{ $day['working'] ? '' : 'bg-zinc-50 text-zinc-400 dark:bg-white/5' }}">{{ $day['day'] }}</flux:table.column>
                     @endforeach
                 @else
                     <flux:table.column class="hidden md:table-cell">Department</flux:table.column>
@@ -174,7 +175,7 @@ new #[Title('Monthly recap')] class extends Component {
                         @if ($showDays)
                             @foreach ($r['days'] as $day)
                                 @php $code = $row['codes'][$day['day']] ?? ''; @endphp
-                                <flux:table.cell align="center" class="px-0! text-xs tabular-nums {{ $codeColor($code) }}">{{ $code }}</flux:table.cell>
+                                <flux:table.cell align="center" class="w-7 min-w-7 px-0! text-xs tabular-nums {{ $day['working'] ? '' : 'bg-zinc-50 dark:bg-white/5' }} {{ $codeColor($code) }}">{{ $code }}</flux:table.cell>
                             @endforeach
                         @else
                             <flux:table.cell class="hidden md:table-cell">{{ $row['employee']->department?->name }}</flux:table.cell>
