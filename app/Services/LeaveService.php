@@ -166,6 +166,7 @@ class LeaveService
         return DB::transaction(function () use ($data, $by) {
             $this->balances->lock($data['employee_id']);
             $employee = Employee::findOrFail($data['employee_id']);
+            $this->balances->grantDue($employee, today()->toImmutable());   // an anniversary today counts already
             $type = LeaveType::findOrFail($data['leave_type_id']);
             $start = CarbonImmutable::parse($data['start_date']);
             $end = CarbonImmutable::parse($data['end_date']);
@@ -196,13 +197,16 @@ class LeaveService
                 throw ValidationException::withMessages(['request' => 'This request was already '.strtolower($request->statusLabel()).'.']);
             }
 
+            $this->balances->grantDue($request->employee, today()->toImmutable());
             $result = $this->check($request->employee, $request->type, $request->start_date, $request->end_date,
                 $request->half_day, $request->attachment_path !== null, $request->id, countPending: false);
             if ($result['errors']) {
                 throw ValidationException::withMessages(['request' => 'Can\'t approve: '.implode(' ', $result['errors'])]);
             }
 
-            $request->update(['status' => LeaveRequest::APPROVED, 'decided_by' => $by->id, 'decided_at' => now(), 'decision_note' => $note ?: null]);
+            // Charged as counted now: a holiday may have been added since it was filed.
+            $request->update(['status' => LeaveRequest::APPROVED, 'days' => $result['days'],
+                'decided_by' => $by->id, 'decided_at' => now(), 'decision_note' => $note ?: null]);
             if ($request->type->uses_balance) {
                 $this->balances->charge($request, $by);
             }
@@ -210,6 +214,57 @@ class LeaveService
                 $this->balances->forfeitAnnualFor($request, $by);
             }
         });
+    }
+
+    /**
+     * A holiday was added or removed on $date: count the leave over it again. Waiting requests
+     * get the new number; approved ones also take or give back the difference. A request left
+     * with no working days is cancelled (days returned). One that would need more days than are
+     * left is kept as it was and reported, so HR can sort it out.
+     *
+     * @return array{changed: int, cancelled: int, short: list<string>}
+     */
+    public function recountDay(CarbonImmutable $date, User $by, string $why): array
+    {
+        $out = ['changed' => 0, 'cancelled' => 0, 'short' => []];
+        $requests = LeaveRequest::with(['type', 'employee'])->active()
+            ->overlapping($date->toDateString(), $date->toDateString())->orderBy('id')->get();
+
+        foreach ($requests as $request) {
+            if ($request->type->countsCalendarDays()) {
+                continue;   // long rest, maternity: holidays don't change them
+            }
+            $days = $this->countDays($request->type, $request->start_date, $request->end_date, $request->half_day);
+            if ($days == $request->days) {
+                continue;
+            }
+
+            try {
+                DB::transaction(function () use ($request, $days, $by, $why, &$out) {
+                    $this->balances->lock($request->employee_id);
+                    $charged = $request->isApproved() && $request->type->uses_balance;
+                    if ($days <= 0) {
+                        if ($charged) {
+                            $this->balances->reverse($request, $by, "No working days left: {$why}");
+                        }
+                        $request->update(['status' => LeaveRequest::CANCELLED, 'cancelled_by' => $by->id, 'cancelled_at' => now(),
+                            'decision_note' => $request->decision_note ?? "No working days left: {$why}"]);
+                        $out['cancelled']++;
+
+                        return;
+                    }
+                    if ($charged) {
+                        $this->balances->changeDays($request, $days, $by, "Recounted: {$why}");
+                    }
+                    $request->update(['days' => $days]);
+                    $out['changed']++;
+                });
+            } catch (\RuntimeException) {
+                $out['short'][] = $request->employee->name;
+            }
+        }
+
+        return $out;
     }
 
     public function reject(LeaveRequest $request, User $by, ?string $note = null): void

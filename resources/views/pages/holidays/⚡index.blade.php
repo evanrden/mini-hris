@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Holiday;
+use App\Services\LeaveService;
 use Database\Seeders\HolidaySeeder;
 use Flux\Flux;
 use Illuminate\Validation\Rule;
@@ -76,8 +77,10 @@ new #[Title('Holidays')] class extends Component {
         ], ['newDate' => 'date', 'newName' => 'name']);
 
         $holiday = Holiday::create(['date' => $this->newDate, 'name' => $this->newName, 'type' => Holiday::COMPANY]);
+        $recount = app(LeaveService::class)->recountDay($holiday->date, auth()->user(), "{$holiday->name} added as a holiday");
 
-        Flux::toast(variant: 'success', text: "{$holiday->name} on {$holiday->date->translatedFormat('d M Y')} is now a day off.");
+        Flux::toast(variant: 'success', text: "{$holiday->name} on {$holiday->date->translatedFormat('d M Y')} is now a day off.".$this->leaveNote($recount));
+        $this->warnShort($recount);
         $this->year = $holiday->date->year;
         $this->reset('newDate', 'newName');
         unset($this->holidays, $this->summary);
@@ -90,9 +93,28 @@ new #[Title('Holidays')] class extends Component {
 
         $holiday = Holiday::where('type', Holiday::COMPANY)->findOrFail($id);
         $holiday->delete();
+        $recount = app(LeaveService::class)->recountDay($holiday->date, auth()->user(), "{$holiday->name} removed from the holidays");
 
-        Flux::toast(variant: 'success', text: "{$holiday->name} removed: {$holiday->date->translatedFormat('d M Y')} is a normal day again.");
+        Flux::toast(variant: 'success', text: "{$holiday->name} removed: {$holiday->date->translatedFormat('d M Y')} is a normal day again.".$this->leaveNote($recount));
+        $this->warnShort($recount);
         unset($this->holidays, $this->summary);
+    }
+
+    /** @param array{changed: int, cancelled: int, short: list<string>} $recount */
+    private function leaveNote(array $recount): string
+    {
+        $n = $recount['changed'] + $recount['cancelled'];
+
+        return $n ? " Leave over that day was counted again ({$n} ".str('request')->plural($n).').' : '';
+    }
+
+    /** @param array{changed: int, cancelled: int, short: list<string>} $recount */
+    private function warnShort(array $recount): void
+    {
+        if ($recount['short']) {
+            Flux::toast(variant: 'warning', duration: 0, heading: 'Check leave',
+                text: 'Not enough leave left to count that day for: '.implode(', ', $recount['short']).'. Their leave was kept as it was.');
+        }
     }
 }; ?>
 

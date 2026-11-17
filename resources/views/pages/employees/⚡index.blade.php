@@ -2,6 +2,8 @@
 
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\LeaveRequest;
+use App\Services\LeaveBalances;
 use App\Support\EmploymentRules;
 use App\Support\IndonesianId;
 use Carbon\CarbonImmutable;
@@ -226,8 +228,8 @@ new #[Title('Employees')] class extends Component {
             'position' => ['required', 'string', 'max:100', self::NO_FORMULA],
             'employment_status' => ['required', Rule::in(array_keys(Employee::STATUSES))],
             // A new hire can be entered before their first day (up to a year ahead).
-            'join_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.today()->addYear()->toDateString(), $this->mustCoverAttendance('first')],
-            'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:join_date', $this->mustCoverAttendance('last')],
+            'join_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.today()->addYear()->toDateString(), $this->mustCoverAttendance('first'), $this->mustCoverLeave('first')],
+            'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:join_date', $this->mustCoverAttendance('last'), $this->mustCoverLeave('last')],
             'base_salary' => ['required', 'integer', 'min:0', 'max:1000000000'],
             'ptkp_status' => ['required', Rule::in(Employee::PTKP)],
             'probation_end_date' => ['nullable', 'date_format:Y-m-d'],
@@ -271,13 +273,24 @@ new #[Title('Employees')] class extends Component {
 
         // No "active" switch: the last working day alone decides whether someone still works
         // here. Clearing it re-activates them.
+        $oldJoin = $this->editingId ? Employee::find($this->editingId)?->join_date : null;
         try {
-            Employee::updateOrCreate(['id' => $this->editingId], $validated);
+            DB::transaction(function () use ($validated, $oldJoin) {
+                $employee = Employee::updateOrCreate(['id' => $this->editingId], $validated);
+                // Leave follows the employment dates: grants move to the new anniversaries.
+                $oldJoin ? app(LeaveBalances::class)->rebuildGrants($employee, $oldJoin)
+                    : app(LeaveBalances::class)->grantDue($employee, today()->toImmutable());
+            });
         } catch (UniqueConstraintViolationException $e) {
             // Someone else saved the same NIK (or number, email, PIN) a moment ago.
             throw ValidationException::withMessages(str_contains($e->getMessage(), 'nik_hash')
                 ? ['nik' => 'Another employee already has this NIK.']
                 : ['employee_number' => 'Another employee was just saved with the same number, email or machine PIN. Check them and save again.']);
+        } catch (QueryException $e) {
+            throw $e;
+        } catch (\RuntimeException $e) {
+            // rebuildGrants: a grant that was already used wouldn't exist with the new dates.
+            throw ValidationException::withMessages(['join_date' => $e->getMessage()]);
         }
 
         Flux::modal('employee-form')->close();
@@ -312,6 +325,29 @@ new #[Title('Employees')] class extends Component {
             if ($date && ($edge === 'first' ? $value > $date : $value < $date)) {
                 $fail(($edge === 'first' ? 'The join date' : 'The last working day').' must cover the attendance already recorded ('
                     .($edge === 'first' ? 'first' : 'last').' day: '.\Carbon\CarbonImmutable::parse($date)->format('d M Y').').');
+            }
+        };
+    }
+
+    /**
+     * Leave waiting or approved must stay inside the employment period too: days after the
+     * last working day would stay charged and make the final leave payout wrong.
+     *
+     * @param  'first'|'last'  $edge
+     */
+    private function mustCoverLeave(string $edge): Closure
+    {
+        return function (string $attribute, mixed $value, Closure $fail) use ($edge) {
+            if (! $this->editingId || ! $value) {
+                return;
+            }
+            $leave = LeaveRequest::active()->where('employee_id', $this->editingId);
+            $date = $edge === 'first' ? $leave->min('start_date') : $leave->max('end_date');
+            $date = $date ? substr((string) $date, 0, 10) : null;
+
+            if ($date && ($edge === 'first' ? $value > $date : $value < $date)) {
+                $fail(($edge === 'first' ? 'The join date' : 'The last working day').' must cover leave already approved or waiting ('
+                    .($edge === 'first' ? 'from' : 'until').' '.CarbonImmutable::parse($date)->format('d M Y').'). Cancel or change that leave first.');
             }
         };
     }

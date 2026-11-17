@@ -10,6 +10,7 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -80,16 +81,27 @@ class LeaveBalances
         $longRestFrom = $this->longRestFrom();
         $created = 0;
 
+        // Never back-fill years from before the system tracked someone: when leave never expires
+        // (HRIS_LEAVE_EXPIRY_MONTHS=0), a 2010 joiner would otherwise get 16 years at once. Their
+        // first grant is the latest year only; older days come in as an opening balance (Correct).
+        // Once they have a grant, every later year is given, even after a long gap in runs.
+        $from = 0;
+        if ($this->expiryMonths() === 0) {
+            $first = LeaveBalanceEntry::where('employee_id', $employee->id)->where('leave_type_id', $annual->id)
+                ->where('kind', LeaveBalanceEntry::GRANT)->whereNotNull('grant_key')->min('date');
+            $from = $this->yearsOfServiceOn($employee, $first
+                ? CarbonImmutable::parse(substr((string) $first, 0, 10))
+                : ($employee->end_date && $employee->end_date->lt($today) ? $employee->end_date : $today));
+        }
+
         for ($years = 1; ; $years++) {
             $anniversary = $employee->join_date->addYearsNoOverflow($years);
             if ($anniversary->gt($today) || ($employee->end_date && $anniversary->gt($employee->end_date))) {
                 break;
             }
-            // Counted from the join date, not from the (clamped) anniversary: someone who joined on
-            // 29 Feb has a grant dated 28 Feb 2027 that must last until the next one on 29 Feb 2028.
-            $expires = $this->expiryMonths() ? $employee->join_date->addMonthsNoOverflow(12 * $years + $this->expiryMonths()) : null;
-            if ($expires && $expires->lte($today)) {
-                continue;   // already expired: nothing left to give
+            $expires = $this->expiryFor($employee, $years);
+            if (($expires && $expires->lte($today)) || $years < $from) {
+                continue;   // already expired, or from before the system was used
             }
 
             $created += $this->grantOnce($employee, $annual, $anniversary, $expires, $this->annualDays(), "Year {$years} annual leave");
@@ -103,12 +115,113 @@ class LeaveBalances
     }
 
     /**
+     * Counted from the join date, not from the (clamped) anniversary: someone who joined on
+     * 29 Feb has a grant dated 28 Feb 2027 that must last until the next one on 29 Feb 2028.
+     */
+    private function expiryFor(Employee $employee, int $years): ?CarbonImmutable
+    {
+        return $this->expiryMonths() ? $employee->join_date->addMonthsNoOverflow(12 * $years + $this->expiryMonths()) : null;
+    }
+
+    /** Completed years of service on $date (29 Feb joiners complete a year on 28 Feb). */
+    private function yearsOfServiceOn(Employee $employee, CarbonImmutable $date): int
+    {
+        $years = 0;
+        while ($employee->join_date->addYearsNoOverflow($years + 1)->lte($date)) {
+            $years++;
+        }
+
+        return $years;
+    }
+
+    private function grantKey(int $employeeId, int $typeId, CarbonImmutable $date): string
+    {
+        return $employeeId.':'.$typeId.':'.$date->toDateString();
+    }
+
+    /** The nightly run (hris:grant-leave): every grant due today for everyone who may need one. */
+    public function grantAllDue(CarbonImmutable $today): int
+    {
+        $created = 0;
+        Employee::query()
+            // A day of slack for 29 Feb joiners, whose anniversary is 28 Feb (grantDue decides exactly).
+            ->whereDate('join_date', '<=', $today->subYear()->addDay()->toDateString())
+            ->where(fn ($q) => $q->whereNull('end_date')->orWhereDate('end_date', '>=', $today->subMonths(24)->toDateString()))
+            ->orderBy('id')
+            ->chunkById(200, function ($employees) use ($today, &$created) {
+                foreach ($employees as $employee) {
+                    $created += $this->grantDue($employee, $today);
+                }
+            });
+
+        return $created;
+    }
+
+    /**
+     * Grants must not depend on a scheduler being set up (a laptop demo has none). The first
+     * leave page visit of the day runs what the nightly job would have done; when the job does
+     * run, this finds nothing to do.
+     */
+    public function catchUp(): void
+    {
+        $today = today()->toImmutable();
+        if (Cache::add('leave-grants-ran:'.$today->toDateString(), true, $today->endOfDay())) {
+            $this->grantAllDue($today);
+        }
+    }
+
+    /**
+     * After the join date or the last working day changes: move each automatic grant to its
+     * anniversary under the new dates (year 3 stays year 3, with everything taken from it),
+     * remove grants that no longer exist, and give any that are now due. A grant that would
+     * disappear but was already used stops the change: that leave must be cancelled first.
+     *
+     * @throws RuntimeException
+     */
+    public function rebuildGrants(Employee $employee, CarbonImmutable $oldJoin): void
+    {
+        DB::transaction(function () use ($employee, $oldJoin) {
+            $this->lock($employee->id);
+            $today = today()->toImmutable();
+            $longRest = LeaveType::byCode(LeaveType::LONG_REST)->id;
+            $longRestFrom = $this->longRestFrom();
+
+            $grants = LeaveBalanceEntry::where('employee_id', $employee->id)->where('kind', LeaveBalanceEntry::GRANT)
+                ->whereNotNull('grant_key')->withCount('movements')->get();
+            // Free the keys first: moving year 1 onto year 2's old date must not collide.
+            LeaveBalanceEntry::whereKey($grants->modelKeys())->update(['grant_key' => null]);
+
+            foreach ($grants as $g) {
+                $years = (int) round($oldJoin->diffInMonths($g->date) / 12);
+                $date = $employee->join_date->addYearsNoOverflow($years);
+                $keep = $years >= 1 && $date->lte($today) && (! $employee->end_date || $date->lte($employee->end_date))
+                    && ($g->leave_type_id !== $longRest || $longRestFrom === null || $date->toDateString() >= $longRestFrom);
+
+                if (! $keep) {
+                    if ($g->movements_count > 0) {
+                        $what = $g->leave_type_id === $longRest ? 'long rest' : 'annual leave';
+                        throw new RuntimeException("Year {$years} {$what} (given on {$g->date->format('d M Y')}) has already been used and wouldn't exist with these dates. Cancel that leave first.");
+                    }
+                    $g->delete();
+
+                    continue;
+                }
+
+                $g->update(['date' => $date, 'expires_on' => $this->expiryFor($employee, $years),
+                    'grant_key' => $this->grantKey($employee->id, $g->leave_type_id, $date)]);
+            }
+
+            $this->grantDue($employee, $today);
+        });
+    }
+
+    /**
      * The unique grant_key makes a grant impossible to give twice, even when two grant runs
      * overlap (a manual run during the nightly one, or two servers).
      */
     private function grantOnce(Employee $employee, LeaveType $type, CarbonImmutable $date, ?CarbonImmutable $expires, int $days, string $note): int
     {
-        $key = $employee->id.':'.$type->id.':'.$date->toDateString();
+        $key = $this->grantKey($employee->id, $type->id, $date);
         if (LeaveBalanceEntry::where('grant_key', $key)->exists()) {
             return 0;
         }
@@ -225,13 +338,27 @@ class LeaveBalances
     }
 
     /**
-     * Long rest taken: no annual leave in that year (Pasal 118(4)). What is left of the annual
-     * grant valid on the first day of the long rest is forfeited; a cancel gives it back.
+     * Long rest taken: no annual leave in that year (Pasal 118(4)). "That year" is the leave
+     * year of the long rest: what is left of the annual grant from the same anniversary is
+     * forfeited. Older years' days and HR's added days stay. A cancel gives it back.
      */
     public function forfeitAnnualFor(LeaveRequest $longRest, ?User $by): void
     {
         $annual = LeaveType::byCode(LeaveType::ANNUAL);
-        foreach ($this->grants($longRest->employee_id, $annual->id, $longRest->start_date->toDateString()) as $grant) {
+        $start = $longRest->start_date->toDateString();
+        $usedId = LeaveBalanceEntry::where('leave_request_id', $longRest->id)
+            ->where('kind', LeaveBalanceEntry::USE)->orderBy('id')->value('grant_id');
+        $used = $usedId ? LeaveBalanceEntry::whereKey((int) $usedId)->first() : null;
+        $year = $used?->kind === LeaveBalanceEntry::GRANT
+            ? $used->date->toDateString()
+            : LeaveBalanceEntry::where('employee_id', $longRest->employee_id)->where('leave_type_id', $annual->id)
+                ->where('kind', LeaveBalanceEntry::GRANT)->where('date', '<=', $start)->max('date');
+        $year = $year ? substr((string) $year, 0, 10) : null;
+
+        foreach ($this->grants($longRest->employee_id, $annual->id, $start) as $grant) {
+            if ($grant->kind !== LeaveBalanceEntry::GRANT || $grant->date->toDateString() !== $year) {
+                continue;
+            }
             LeaveBalanceEntry::create([
                 'employee_id' => $longRest->employee_id, 'leave_type_id' => $annual->id, 'grant_id' => $grant->id,
                 'leave_request_id' => $longRest->id, 'kind' => LeaveBalanceEntry::FORFEIT, 'days' => -$grant->getAttribute('left'),
@@ -241,17 +368,83 @@ class LeaveBalances
         }
     }
 
-    /** Give back everything a request took (its days and any forfeit), to the same grants. */
+    /**
+     * Give back everything a request still holds (its days and any forfeit), to the same
+     * grants. Net per grant, so a request that was already partly given back (recounted after a
+     * new holiday) isn't refunded twice.
+     */
     public function reverse(LeaveRequest $request, ?User $by, string $note): void
     {
-        $entries = LeaveBalanceEntry::where('leave_request_id', $request->id)
-            ->whereIn('kind', [LeaveBalanceEntry::USE, LeaveBalanceEntry::FORFEIT])->get();
+        foreach ($this->heldBy($request) as $row) {
+            if ($row['days'] > 0) {
+                $this->giveBack($row['grant_id'], $request, $row['type_id'], $row['days'], $by, $note);
+            }
+        }
+    }
 
-        foreach ($entries as $e) {
+    /**
+     * An approved request now counts $newDays (a holiday was added or removed inside it): take
+     * the extra days, or give back the difference. Throws when there aren't enough days.
+     */
+    public function changeDays(LeaveRequest $request, float $newDays, ?User $by, string $note): void
+    {
+        $diff = round($newDays - $request->days, 1);
+        if ($diff > 0) {
+            $this->take($request->employee_id, $request->leave_type_id, $request->start_date->toDateString(), $diff,
+                LeaveBalanceEntry::USE, $request->id, $by, $note);
+        }
+        foreach (array_reverse($this->heldBy($request)) as $row) {   // the last grant taken from first
+            if ($diff >= 0) {
+                break;
+            }
+            if ($row['type_id'] !== $request->leave_type_id || $row['days'] <= 0) {
+                continue;
+            }
+            $part = min(-$diff, $row['days']);
+            $this->giveBack($row['grant_id'], $request, $row['type_id'], $part, $by, $note);
+            $diff = round($diff + $part, 1);
+        }
+    }
+
+    /**
+     * What a request still holds, per grant: days taken (or forfeited) minus days given back.
+     *
+     * @return array<int, array{grant_id: int, type_id: int, days: float}>
+     */
+    private function heldBy(LeaveRequest $request): array
+    {
+        return LeaveBalanceEntry::where('leave_request_id', $request->id)->whereNotNull('grant_id')
+            ->selectRaw('grant_id, leave_type_id, sum(days) as total')->groupBy('grant_id', 'leave_type_id')->orderBy('grant_id')
+            ->toBase()->get()
+            ->map(fn ($r) => ['grant_id' => (int) $r->grant_id, 'type_id' => (int) $r->leave_type_id, 'days' => round(-(float) $r->total, 1)])
+            ->values()->all();
+    }
+
+    /**
+     * Days going back to a grant. In a long-rest year (Pasal 118(4)) annual days given back to
+     * that year's forfeited grant stay forfeited: cancelling earlier annual leave mustn't make
+     * annual leave bookable again. They're tied to the long rest, so cancelling it frees them.
+     */
+    private function giveBack(int $grantId, LeaveRequest $request, int $typeId, float $days, ?User $by, string $note): void
+    {
+        LeaveBalanceEntry::create([
+            'employee_id' => $request->employee_id, 'leave_type_id' => $typeId, 'grant_id' => $grantId,
+            'leave_request_id' => $request->id, 'kind' => LeaveBalanceEntry::REFUND, 'days' => $days,
+            'date' => today(), 'note' => $note, 'user_id' => $by?->id,
+        ]);
+
+        if ($typeId !== LeaveType::byCode(LeaveType::ANNUAL)->id) {
+            return;
+        }
+        $longRestId = LeaveBalanceEntry::where('grant_id', $grantId)->where('kind', LeaveBalanceEntry::FORFEIT)
+            ->where('leave_request_id', '!=', $request->id)
+            ->whereIn('leave_request_id', LeaveRequest::select('id')->where('status', LeaveRequest::APPROVED))
+            ->value('leave_request_id');
+        if ($longRestId) {
             LeaveBalanceEntry::create([
-                'employee_id' => $e->employee_id, 'leave_type_id' => $e->leave_type_id, 'grant_id' => $e->grant_id,
-                'leave_request_id' => $request->id, 'kind' => LeaveBalanceEntry::REFUND, 'days' => -$e->days,
-                'date' => today(), 'note' => $note, 'user_id' => $by?->id,
+                'employee_id' => $request->employee_id, 'leave_type_id' => $typeId, 'grant_id' => $grantId,
+                'leave_request_id' => $longRestId, 'kind' => LeaveBalanceEntry::FORFEIT, 'days' => -$days,
+                'date' => today(), 'note' => 'Given back in a long-rest year: stays forfeited (Pasal 118(4))', 'user_id' => $by?->id,
             ]);
         }
     }
@@ -279,8 +472,23 @@ class LeaveBalances
                 'note' => $note, 'user_id' => $by->id,
             ]);
         } elseif ($days < 0) {
+            $available = $this->available($employee->id, $type->id, today()->toDateString());
+            $pending = $this->pendingDays($employee->id, $type->id);
+            $after = round($available + $days, 1);
+            if ($after < 0) {
+                throw new RuntimeException("The balance can't go below zero: only {$this->num($available)} left.");
+            }
+            if ($after < $pending) {
+                throw new RuntimeException("{$this->num($pending)} days are waiting for approval and only {$this->num($after)} would be left for them. "
+                    .'Reject or cancel one of those requests first, or take away at most '.$this->num(max(0, $available - $pending)).'.');
+            }
             $this->take($employee->id, $type->id, today()->toDateString(), -$days, LeaveBalanceEntry::ADJUST, null, $by, $note);
         }
+    }
+
+    private function num(float $n): string
+    {
+        return rtrim(rtrim(number_format($n, 1, '.', ''), '0'), '.');
     }
 
     /**

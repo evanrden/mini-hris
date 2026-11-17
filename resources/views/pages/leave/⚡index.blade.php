@@ -54,9 +54,10 @@ new #[Title('Leave')] class extends Component {
     public string $adjustDays = '';
     public string $adjustNote = '';
 
-    public function mount(): void
+    public function mount(LeaveBalances $balances): void
     {
         $this->normaliseFilters();
+        $balances->catchUp();   // anniversaries are granted even when no scheduler runs
     }
 
     public function updated(string $property): void
@@ -429,8 +430,8 @@ new #[Title('Leave')] class extends Component {
         $employee = Employee::current()->findOrFail($this->adjustEmployeeId);
         try {
             $balances->adjust($employee, LeaveType::byCode($this->adjustType), (float) $this->adjustDays, $this->adjustNote, auth()->user());
-        } catch (\RuntimeException) {
-            $this->addError('adjustDays', 'The balance can\'t go below zero.');
+        } catch (\RuntimeException $e) {
+            $this->addError('adjustDays', $e->getMessage());
 
             return;
         }

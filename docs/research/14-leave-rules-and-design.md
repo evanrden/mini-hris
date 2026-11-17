@@ -178,3 +178,15 @@ From `14b`: all seven products share these:
 5. Daily-wage divisor: ÷21/÷25, working days in the month, or calendar days.
 6. Religious-duty leave: once per employment, or each time.
 7. Extra paternity days "sesuai kesepakatan" (as agreed), and KIA's "waktu yang cukup".
+
+## 9. Decisions after code review 5 (Nov 2026)
+
+How the build settles cases the law doesn't spell out. Each one has a test in `LeaveReview5BalanceFixesTest`.
+
+- **"That year" in Ps 118(4) is the long rest's leave year.** Taking long rest forfeits what is left of the annual grant from the same anniversary. Older years' unexpired days and days HR added by hand are kept.
+- **Days given back in a long-rest year stay forfeited.** Cancelling annual leave taken earlier that year, or a new holiday inside it, can't make annual leave bookable again. The forfeit belongs to the long rest, so cancelling the long rest frees everything.
+- **Leave follows the employment dates.** Correcting the join date moves each grant to its new anniversary (year 3 stays year 3, with what was taken from it). A change that would remove a grant already used is refused until that leave is cancelled. The join date and last working day must also cover leave that is approved or waiting, so no days after leaving stay charged (the Ps 232(4) payout).
+- **Holidays added or removed later recount the leave over that day.** Waiting requests get the new number, approved ones take or give back the difference, and a request left with no working days is cancelled. If a removed holiday needs more days than are left, the leave is kept as it was and HR is told. Approval always charges the days as counted on that moment.
+- **Leave that never expires (`HRIS_LEAVE_EXPIRY_MONTHS=0`) is not back-filled.** Someone's first grant is the latest year only; older days come in as an opening balance through Correct. After that, no year is skipped.
+- **Grants don't depend on a scheduler.** `hris:grant-leave` runs at 00:30 when the scheduler runs (on a server: cron `* * * * * php artisan schedule:run`). Without it, the first visit to the leave page each day does the same, and filing or approving checks that employee first.
+- **A correction can't take away days that waiting requests need.** HR is told how many days they can take away at most.

@@ -281,7 +281,11 @@ class LeaveRulesTest extends TestCase
     {
         $e = $this->employee();
         $request = $this->file($e, 'annual', '2026-11-16', '2026-11-20');
-        $this->balances()->adjust($e, $this->type('annual'), -10, 'Correction', User::factory()->create());
+        // The balance changed after filing (a correction now refuses to eat into waiting days,
+        // so this writes to the ledger directly, like data from before that check).
+        $grant = LeaveBalanceEntry::where('kind', LeaveBalanceEntry::GRANT)->sole();
+        LeaveBalanceEntry::create(['employee_id' => $e->id, 'leave_type_id' => $grant->leave_type_id, 'grant_id' => $grant->id,
+            'kind' => LeaveBalanceEntry::ADJUST, 'days' => -10, 'date' => today(), 'note' => 'Correction']);
 
         $errors = $this->errorsOf(fn () => $this->service()->approve($request, User::factory()->create()));
         $this->assertStringStartsWith("Can't approve: Only 2 days left", $errors['request'][0]);
