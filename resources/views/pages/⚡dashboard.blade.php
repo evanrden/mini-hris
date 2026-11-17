@@ -2,6 +2,7 @@
 
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\LeaveRequest;
 use App\Services\AttendanceStats;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Title;
@@ -60,6 +61,9 @@ new #[Title('Dashboard')] class extends Component {
             'probation' => $probation()->orderBy('probation_end_date')->limit(self::LIST_LIMIT)->get(),
             'probation_total' => $probation()->count(),
             'incomplete' => Employee::incomplete()->count(),
+            'leave_waiting' => LeaveRequest::where('status', LeaveRequest::PENDING)->count(),
+            // Pasal 231(j), 243: 5 working days absent without written proof (after 2 summons) = resignation.
+            'streaks' => app(AttendanceStats::class)->absentStreaks(3),
         ];
     }
 
@@ -82,12 +86,13 @@ new #[Title('Dashboard')] class extends Component {
         </flux:text>
     </div>
 
-    <div class="grid grid-cols-2 gap-3 md:grid-cols-4">
+    <div class="grid grid-cols-2 gap-3 md:grid-cols-5">
         @foreach ([
             ['Employees on payroll', $this->today['employed'], 'text-zinc-800 dark:text-white', route('employees.index')],
             ['Present today', $this->today['present'], 'text-green-600 dark:text-green-400', route('attendance.index')],
             ['Late today', $this->today['late'], 'text-red-600 dark:text-red-400', route('attendance.index')],
             [$this->today['is_working_day'] ? 'Not clocked in' : 'Not clocked in (day off)', $this->today['is_working_day'] ? $this->today['absent'] : '–', 'text-zinc-500', route('attendance.index')],
+            ['On leave today', $this->today['is_working_day'] ? $this->today['on_leave'] : '–', 'text-violet-700 dark:text-violet-300', route('leave.index', ['status' => 'approved'])],
         ] as [$label, $value, $color, $href])
             <a href="{{ $href }}" wire:navigate class="rounded-xl border border-zinc-200 p-4 transition hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-700/40">
                 <flux:text>{{ $label }}</flux:text>
@@ -146,6 +151,25 @@ new #[Title('Dashboard')] class extends Component {
         <div class="rounded-xl border border-zinc-200 p-5 lg:col-span-2 dark:border-zinc-700">
             <flux:heading size="lg">Needs attention</flux:heading>
             @php $a = $this->attention; @endphp
+            @if ($a['leave_waiting'])
+                <a href="{{ route('leave.index') }}" wire:navigate class="mt-3 block rounded-lg bg-amber-50 p-3 text-sm text-amber-800 hover:bg-amber-100 dark:bg-amber-400/10 dark:text-amber-300">
+                    <span class="font-semibold tabular-nums">{{ $a['leave_waiting'] }}</span> leave {{ \Illuminate\Support\Str::plural('request', $a['leave_waiting']) }} waiting for approval &rarr;
+                </a>
+            @endif
+            @if ($a['streaks'])
+                <div class="mt-3 rounded-lg border border-red-200 p-3 dark:border-red-400/30">
+                    <flux:text class="font-medium text-red-700 dark:text-red-300">Absent several working days in a row, without leave</flux:text>
+                    <div class="mt-1 divide-y divide-zinc-100 dark:divide-zinc-700">
+                        @foreach (array_slice($a['streaks'], 0, 8) as $s)
+                            <div wire:key="streak-{{ $s['employee']->id }}" class="flex items-center justify-between gap-2 py-1.5 text-sm">
+                                <span class="font-medium">{{ $s['employee']->name }} <span class="font-mono text-xs text-zinc-500">{{ $s['employee']->employee_number }}</span></span>
+                                <span class="shrink-0 whitespace-nowrap tabular-nums {{ $s['days'] >= 5 ? 'font-semibold text-red-600 dark:text-red-400' : 'text-zinc-500' }}">{{ $s['days'] }}{{ $s['days'] >= 10 ? '+' : '' }} days since {{ \Carbon\CarbonImmutable::parse($s['since'])->format('d M') }}</span>
+                            </div>
+                        @endforeach
+                    </div>
+                    <flux:text class="mt-1 text-xs">5 working days absent in a row without written proof, after 2 written summons, ends the job as a resignation (UU 27/2026 Pasal 243). Send the summons, or file the leave if there is a reason.</flux:text>
+                </div>
+            @endif
             <div class="mt-4 grid gap-6 md:grid-cols-3">
                 <div>
                     <flux:text class="font-medium">Contracts and internships ending (30 days)</flux:text>

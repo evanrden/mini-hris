@@ -117,7 +117,7 @@ class AttendanceSpreadsheet
         foreach (array_keys($days) as $i) {
             $widths[4 + $i] = 4.0;
         }
-        foreach (range(4 + count($days), 12 + count($days)) as $column) {
+        foreach (range(4 + count($days), 15 + count($days)) as $column) {
             $widths[$column] = 11.0;
         }
 
@@ -128,7 +128,7 @@ class AttendanceSpreadsheet
 
             $writer->addRow($this->headerRow([
                 'Employee number', 'Name', 'Department', ...array_map('strval', $days),
-                'Work days', 'Present (H)', 'Late (T)', 'Late (min)', 'Absent (A)', 'Day off worked (L)', 'No clock out', 'Hours', 'Rate %',
+                'Work days', 'Present (H)', 'Late (T)', 'Late (min)', 'Absent (A)', 'Leave (C)', 'Sick (S)', 'Permission (I)', 'Day off worked (L)', 'No clock out', 'Hours', 'Rate %',
             ]));
 
             foreach ($recap['rows'] as $r) {
@@ -142,6 +142,9 @@ class AttendanceSpreadsheet
                     Cell::fromValue($r['late_count']),
                     Cell::fromValue($r['late_minutes']),
                     Cell::fromValue($r['absent']),
+                    Cell::fromValue($r['leave']),
+                    Cell::fromValue($r['sick']),
+                    Cell::fromValue($r['permit']),
                     Cell::fromValue($r['worked_off']),
                     Cell::fromValue($r['no_clock_out']),
                     Cell::fromValue($r['hours']),
@@ -150,7 +153,8 @@ class AttendanceSpreadsheet
             }
 
             $writer->addRow(new Row([]));
-            $writer->addRow(Row::fromValues(['Legend: H present, T late, A absent (alpa), L worked on a day off, - day off. Holidays follow the SKB 3 Menteri calendar.']));
+            $writer->addRow(Row::fromValues(['Legend: H present, T late, A absent (alpa), C leave (cuti), S sick, I permission (izin), L worked on a day off, - day off. '
+                .'C, S and I come from approved leave requests. Holidays follow the SKB 3 Menteri calendar. Rate % = days present / (working days - approved leave days).']));
         }, $widths);
     }
 

@@ -91,6 +91,9 @@ new #[Title('Monthly recap')] class extends Component {
             'T' => 'font-semibold text-red-600! dark:text-red-400!',
             'A' => 'font-semibold text-zinc-900! bg-zinc-200! dark:bg-zinc-600! dark:text-white!',
             'L' => 'text-blue-600! dark:text-blue-400!',
+            'C' => 'text-violet-700! bg-violet-50! dark:bg-violet-400/15! dark:text-violet-300!',
+            'S' => 'text-amber-700! bg-amber-50! dark:bg-amber-400/15! dark:text-amber-300!',
+            'I' => 'text-sky-700! bg-sky-50! dark:bg-sky-400/15! dark:text-sky-300!',
             default => 'text-zinc-400!',
         };
     @endphp
@@ -116,12 +119,13 @@ new #[Title('Monthly recap')] class extends Component {
         <flux:callout variant="danger" icon="exclamation-triangle" :heading="'Export failed: '.session('export_error')" />
     @endif
 
-    <div class="grid grid-cols-2 gap-3 md:grid-cols-4" wire:loading.class="opacity-50" wire:target="month,shiftMonth,department,search">
+    <div class="grid grid-cols-2 gap-3 md:grid-cols-5" wire:loading.class="opacity-50" wire:target="month,shiftMonth,department,search">
         @foreach ([
             ['Attendance rate', $t['rate'] === null ? '–' : $t['rate'].'%', 'text-zinc-800 dark:text-white'],
             ['Days present', $t['present'].' / '.$t['work_days'], 'text-green-700 dark:text-green-400'],
             ['Times late', $t['late_count'].' ('.$t['late_minutes'].' min)', 'text-red-600 dark:text-red-400'],
             ['Days absent', $t['absent'], 'text-zinc-500'],
+            ['Leave / sick / permission', $t['leave'].' / '.$t['sick'].' / '.$t['permit'], 'text-violet-700 dark:text-violet-300'],
         ] as [$label, $value, $color])
             <div class="rounded-xl border border-zinc-200 p-4 dark:border-zinc-700">
                 <flux:text>{{ $label }}</flux:text>
@@ -160,6 +164,9 @@ new #[Title('Monthly recap')] class extends Component {
                 <flux:table.column align="end">Present</flux:table.column>
                 <flux:table.column align="end">Late</flux:table.column>
                 <flux:table.column align="end">Absent</flux:table.column>
+                <flux:table.column align="end" class="hidden md:table-cell">Leave</flux:table.column>
+                <flux:table.column align="end" class="hidden md:table-cell">Sick</flux:table.column>
+                <flux:table.column align="end" class="hidden md:table-cell">Permission</flux:table.column>
                 <flux:table.column align="end" class="hidden lg:table-cell">Day off worked</flux:table.column>
                 <flux:table.column align="end" class="hidden lg:table-cell">No clock out</flux:table.column>
                 <flux:table.column align="end" class="hidden sm:table-cell">Hours</flux:table.column>
@@ -186,6 +193,9 @@ new #[Title('Monthly recap')] class extends Component {
                             {{ $row['late_count'] }}@if ($row['late_count'])<span class="text-xs text-zinc-500"> ({{ $row['late_minutes'] }} min)</span>@endif
                         </flux:table.cell>
                         <flux:table.cell align="end" class="tabular-nums {{ $row['absent'] ? 'font-semibold' : '' }}">{{ $row['absent'] }}</flux:table.cell>
+                        <flux:table.cell align="end" class="hidden tabular-nums md:table-cell">{{ $row['leave'] }}</flux:table.cell>
+                        <flux:table.cell align="end" class="hidden tabular-nums md:table-cell">{{ $row['sick'] }}</flux:table.cell>
+                        <flux:table.cell align="end" class="hidden tabular-nums md:table-cell">{{ $row['permit'] }}</flux:table.cell>
                         <flux:table.cell align="end" class="hidden tabular-nums lg:table-cell">{{ $row['worked_off'] }}</flux:table.cell>
                         <flux:table.cell align="end" class="hidden tabular-nums lg:table-cell">{{ $row['no_clock_out'] }}</flux:table.cell>
                         <flux:table.cell align="end" class="hidden tabular-nums sm:table-cell">{{ number_format($row['hours'], 1) }}</flux:table.cell>
@@ -204,7 +214,10 @@ new #[Title('Monthly recap')] class extends Component {
         Codes: <span class="text-green-700 dark:text-green-400">H</span> present,
         <span class="text-red-600 dark:text-red-400">T</span> late,
         <span class="font-semibold">A</span> absent (alpa),
+        <span class="text-violet-700 dark:text-violet-300">C</span> leave (cuti),
+        <span class="text-amber-700 dark:text-amber-300">S</span> sick,
+        <span class="text-sky-700 dark:text-sky-300">I</span> permission (izin),
         <span class="text-blue-600 dark:text-blue-400">L</span> worked on a day off, &ndash; day off or holiday.
-        Rate = days present &divide; working days. Sick days, permission and leave (S, I, C) come with the leave step.
+        C, S and I come from approved leave requests. Rate = days present &divide; (working days &minus; approved leave).
     </flux:text>
 </section>

@@ -44,6 +44,7 @@ class DatabaseSeeder extends Seeder
             DepartmentSeeder::class,
             EmployeeSeeder::class,
             AttendanceSeeder::class,
+            LeaveSeeder::class,
         ]);
     }
 }

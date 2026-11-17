@@ -422,6 +422,11 @@ new #[Title('Attendance')] class extends Component {
             </div>
         @endforeach
     </div>
+    @if ($this->stats['on_leave'] > 0)
+        <flux:text class="-mt-3 text-sm">
+            <a href="{{ route('leave.index', ['status' => 'approved']) }}" wire:navigate class="underline">{{ $this->stats['on_leave'] }} on approved leave</a>, not counted as absent.
+        </flux:text>
+    @endif
 
     @if ($this->isToday && auth()->user()->can('manage-hr'))
         <div class="rounded-xl border border-zinc-200 p-4 dark:border-zinc-700">

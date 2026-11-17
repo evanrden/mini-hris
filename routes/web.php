@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AttendanceExportController;
+use App\Http\Controllers\LeaveAttachmentController;
 use Illuminate\Support\Facades\Route;
 
 Route::view('/', 'welcome')->name('home');
@@ -14,6 +15,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::livewire('attendance/recap', 'pages::attendance.recap')->name('attendance.recap');
     Route::get('attendance/recap/export', [AttendanceExportController::class, 'recap'])->middleware('throttle:20,1')->name('attendance.recap.export');
     Route::livewire('holidays', 'pages::holidays.index')->name('holidays.index');
+    Route::livewire('leave', 'pages::leave.index')->name('leave.index');
+    Route::get('leave/{leaveRequest}/attachment', LeaveAttachmentController::class)->middleware('throttle:30,1')->name('leave.attachment');
     Route::get('attendance/export', [AttendanceExportController::class, 'export'])->middleware('throttle:20,1')->name('attendance.export');
     Route::get('attendance/template', [AttendanceExportController::class, 'template'])->middleware('throttle:20,1')->name('attendance.template');
     Route::get('attendance/sample-scans', [AttendanceExportController::class, 'sampleScans'])->middleware('throttle:20,1')->name('attendance.sample-scans');

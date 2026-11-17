@@ -98,7 +98,8 @@ class MonthlyRecapTest extends TestCase
         $dodi = $this->row($r, 'Dodi Pratama');  // last day Tuesday 3 Nov: 2, 3
         $this->assertSame([2, 2], [$dodi['work_days'], $dodi['absent']]);
 
-        $this->assertSame(['work_days' => 17, 'present' => 8, 'late_count' => 1, 'late_minutes' => 15, 'absent' => 9, 'rate' => 47], $r['totals']);
+        $this->assertSame(['work_days' => 17, 'present' => 8, 'late_count' => 1, 'late_minutes' => 15, 'absent' => 9,
+            'leave' => 0, 'sick' => 0, 'permit' => 0, 'rate' => 47], $r['totals']);
     }
 
     public function test_daily_codes(): void
@@ -213,7 +214,8 @@ class MonthlyRecapTest extends TestCase
 
         $ani = collect($rows)->first(fn ($r) => ($r[1] ?? null) === 'Ani Lestari');
         $this->assertSame(['-', 'H', 'T'], array_slice($ani, 3, 3));
-        $this->assertSame([6, 6, 1, 15, 0, 1, 1], array_map('intval', array_slice($ani, 33, 7)));
+        // work days, present, late, late min, absent, leave, sick, permission, day off worked, no clock out
+        $this->assertSame([6, 6, 1, 15, 0, 0, 0, 0, 1, 1], array_map('intval', array_slice($ani, 33, 10)));
         $this->assertStringContainsString('Legend', end($rows)[0]);
     }
 

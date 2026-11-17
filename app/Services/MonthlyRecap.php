@@ -12,8 +12,9 @@ use Illuminate\Support\Facades\DB;
  *
  * Daily codes, as in Indonesian recap sheets (docs/research/05 §5):
  *   H = present, T = present but late (terlambat), A = absent (alpa),
+ *   C = leave (cuti), S = sick (sakit), I = permission (izin), all from approved leave requests,
  *   L = worked on a day off or holiday, - = day off, blank = not employed then / not yet counted.
- * Sick, permission and leave (S, I, C) come with the leave step.
+ * The attendance rate leaves approved leave out: days present / (working days - leave days).
  *
  * Rules are the same as everywhere else (WorkTime): holidays and days off are never absent or
  * late, and nobody is counted before their join date or after their last working day.
@@ -23,13 +24,14 @@ use Illuminate\Support\Facades\DB;
  * rows.
  *
  * @phpstan-type RecapRow array{employee: Employee, codes: array<int, string>, work_days: int, present: int,
- *     late_count: int, late_minutes: int, absent: int, worked_off: int, no_clock_out: int, hours: float, rate: ?int}
+ *     late_count: int, late_minutes: int, absent: int, leave: int, sick: int, permit: int, worked_off: int,
+ *     no_clock_out: int, hours: float, rate: ?int}
  */
 class MonthlyRecap
 {
     /**
      * @return array{month: CarbonImmutable, until: ?CarbonImmutable, days: list<array{day: int, date: string, working: bool, counted: bool}>,
-     *     rows: list<RecapRow>, totals: array{work_days: int, present: int, late_count: int, late_minutes: int, absent: int, rate: ?int}}
+     *     rows: list<RecapRow>, totals: array{work_days: int, present: int, late_count: int, late_minutes: int, absent: int, leave: int, sick: int, permit: int, rate: ?int}}
      */
     public function forMonth(CarbonImmutable $month, ?int $departmentId = null, string $search = ''): array
     {
@@ -69,6 +71,8 @@ class MonthlyRecap
                 $attendance[(int) $r->employee_id][substr((string) $r->date, 0, 10)] = $r;
             });
 
+        $leave = app(LeaveCalendar::class)->days($employees->pluck('id')->all(), $start->toDateString(), $end->toDateString());
+
         // The day's rules (working day, start time, tolerance) once per date, not per row.
         $rules = [];
         foreach ($days as $day) {
@@ -80,10 +84,11 @@ class MonthlyRecap
             // Read model attributes once: Eloquent's magic getters are slow inside a 30-day x
             // 1,000-person loop.
             $mine = $attendance[$e->id] ?? [];
+            $myLeave = $leave[$e->id] ?? [];
             $joined = $e->join_date->toDateString();
             $last = $e->end_date?->toDateString();
             $row = ['employee' => $e, 'codes' => [], 'work_days' => 0, 'present' => 0, 'late_count' => 0, 'late_minutes' => 0,
-                'absent' => 0, 'worked_off' => 0, 'no_clock_out' => 0, 'hours' => 0.0, 'rate' => null];
+                'absent' => 0, 'leave' => 0, 'sick' => 0, 'permit' => 0, 'worked_off' => 0, 'no_clock_out' => 0, 'hours' => 0.0, 'rate' => null];
 
             foreach ($days as $day) {
                 $date = $day['date'];
@@ -100,8 +105,10 @@ class MonthlyRecap
                     $row['work_days']++;
                 }
 
+                $lv = $myLeave[$date] ?? null;
                 if ($a) {
-                    $late = WorkTime::lateFromRules($rules[$date], (string) $a->clock_in);
+                    // Half a day of leave in the morning: coming in at noon isn't late.
+                    $late = $lv && $lv['half'] ? 0 : WorkTime::lateFromRules($rules[$date], (string) $a->clock_in);
                     $row['hours'] += WorkTime::hoursWorked((string) $a->clock_in, $a->clock_out === null ? null : (string) $a->clock_out) ?? 0;
                     $row['no_clock_out'] += $a->clock_out === null ? 1 : 0;
                     if ($day['working']) {
@@ -113,6 +120,11 @@ class MonthlyRecap
                         $row['worked_off']++;
                         $row['codes'][$day['day']] = 'L';
                     }
+                } elseif ($day['working'] && $lv) {
+                    $row[match ($lv['code']) {
+                        'S' => 'sick', 'I' => 'permit', default => 'leave'
+                    }]++;
+                    $row['codes'][$day['day']] = $lv['code'];
                 } elseif ($day['working']) {
                     $row['absent']++;
                     $row['codes'][$day['day']] = 'A';
@@ -122,12 +134,14 @@ class MonthlyRecap
             }
 
             $row['hours'] = round($row['hours'], 1);
-            $row['rate'] = $row['work_days'] ? (int) round($row['present'] / $row['work_days'] * 100) : null;
+            $expected = $row['work_days'] - $row['leave'] - $row['sick'] - $row['permit'];
+            $row['rate'] = $expected > 0 ? (int) round(min($row['present'], $expected) / $expected * 100) : null;
             $rows[] = $row;
         }
 
         $sum = fn (string $key) => (int) array_sum(array_column($rows, $key));
         $workDays = $sum('work_days');
+        $expected = $workDays - $sum('leave') - $sum('sick') - $sum('permit');
 
         return [
             'month' => $start,
@@ -140,7 +154,10 @@ class MonthlyRecap
                 'late_count' => $sum('late_count'),
                 'late_minutes' => $sum('late_minutes'),
                 'absent' => $sum('absent'),
-                'rate' => $workDays ? (int) round($sum('present') / $workDays * 100) : null,
+                'leave' => $sum('leave'),
+                'sick' => $sum('sick'),
+                'permit' => $sum('permit'),
+                'rate' => $expected > 0 ? (int) round(min($sum('present'), $expected) / $expected * 100) : null,
             ],
         ];
     }

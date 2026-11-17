@@ -138,6 +138,60 @@ class LeaveBalances
             ->values();
     }
 
+    /**
+     * Balances for a page of employees in a few queries: annual leave and long rest left on
+     * $date, the first expiry date, and days waiting for approval.
+     *
+     * @param  list<int>  $employeeIds
+     * @return array<int, array{annual: float, long_rest: float, expires: ?string, pending: float}>
+     */
+    public function overview(array $employeeIds, string $date): array
+    {
+        $annual = LeaveType::byCode(LeaveType::ANNUAL)->id;
+        $longRest = LeaveType::byCode(LeaveType::LONG_REST)->id;
+        /** @var array<int, array{annual: float, long_rest: float, expires: ?string, pending: float}> $out */
+        $out = [];
+        foreach ($employeeIds as $id) {
+            $out[$id] = ['annual' => 0.0, 'long_rest' => 0.0, 'expires' => null, 'pending' => 0.0];
+        }
+
+        $grants = LeaveBalanceEntry::query()
+            ->whereIn('employee_id', $employeeIds)->whereIn('leave_type_id', [$annual, $longRest])
+            ->whereNull('grant_id')->where('days', '>', 0)->where('date', '<=', $date)
+            ->where(fn ($q) => $q->whereNull('expires_on')->orWhere('expires_on', '>', $date))
+            ->withSum('movements', 'days')
+            ->get(['id', 'employee_id', 'leave_type_id', 'days', 'expires_on']);
+
+        foreach ($grants as $g) {
+            $left = round($g->days + (float) $g->getAttribute('movements_sum_days'), 1);
+            if ($left <= 0 || ! isset($out[$g->employee_id])) {
+                continue;
+            }
+            $row = $out[$g->employee_id];
+            if ($g->leave_type_id === $annual) {
+                $row['annual'] = round($row['annual'] + $left, 1);
+                $expires = $g->expires_on?->toDateString();
+                if ($expires !== null && ($row['expires'] === null || $expires < $row['expires'])) {
+                    $row['expires'] = $expires;
+                }
+            } else {
+                $row['long_rest'] = round($row['long_rest'] + $left, 1);
+            }
+            $out[$g->employee_id] = $row;
+        }
+
+        $pending = LeaveRequest::whereIn('employee_id', $employeeIds)->where('status', LeaveRequest::PENDING)
+            ->whereIn('leave_type_id', [$annual, $longRest])
+            ->selectRaw('employee_id, sum(days) as total')->groupBy('employee_id')->toBase()->get();
+        foreach ($pending as $r) {
+            if (isset($out[(int) $r->employee_id])) {
+                $out[(int) $r->employee_id]['pending'] = round((float) $r->total, 1);
+            }
+        }
+
+        return $out;
+    }
+
     /** Days that can still be taken on $date (approved leave already subtracted). */
     public function available(int $employeeId, int $typeId, string $date): float
     {
@@ -211,10 +265,26 @@ class LeaveBalances
         }
     }
 
+    /**
+     * Take days from the grants valid on $date, the one that expires first first. Checks the
+     * total before writing anything, and writes all parts or none.
+     */
     private function take(int $employeeId, int $typeId, string $date, float $days, string $kind, ?int $requestId, ?User $by, string $note): void
     {
         $need = round($days, 1);
-        foreach ($this->grants($employeeId, $typeId, $date) as $grant) {
+        $grants = $this->grants($employeeId, $typeId, $date);
+        $short = round($need - (float) $grants->sum('left'), 1);
+        if ($short > 0) {
+            throw new RuntimeException("Not enough leave balance: {$short} days short.");
+        }
+
+        DB::transaction(fn () => $this->takeFrom($grants, $employeeId, $typeId, $date, $need, $kind, $requestId, $by, $note));
+    }
+
+    /** @param  Collection<int, LeaveBalanceEntry>  $grants */
+    private function takeFrom(Collection $grants, int $employeeId, int $typeId, string $date, float $need, string $kind, ?int $requestId, ?User $by, string $note): void
+    {
+        foreach ($grants as $grant) {
             if ($need <= 0) {
                 break;
             }
@@ -225,10 +295,6 @@ class LeaveBalances
                 'date' => $date, 'note' => $note, 'user_id' => $by?->id,
             ]);
             $need = round($need - $part, 1);
-        }
-
-        if ($need > 0) {
-            throw new RuntimeException("Not enough leave balance: {$need} days short.");
         }
     }
 

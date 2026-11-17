@@ -14,11 +14,14 @@ use Illuminate\Support\Collection;
  */
 class AttendanceStats
 {
+    public function __construct(private LeaveCalendar $leave) {}
+
     /**
-     * Absent = on the payroll that day, a working day, and no attendance row. New hires who
-     * hadn't started, people who had already left, and days off (weekends) are never absent.
+     * Absent = on the payroll that day, a working day, no attendance row and no approved leave.
+     * New hires who hadn't started, people who had already left, and days off (weekends,
+     * holidays) are never absent. Someone on a half-day leave who comes in later isn't late.
      *
-     * @return array{employed:int, present:int, late:int, working:int, absent:int, is_working_day:bool}
+     * @return array{employed:int, present:int, late:int, working:int, absent:int, on_leave:int, is_working_day:bool}
      */
     public function forDay(CarbonInterface $day): array
     {
@@ -27,13 +30,18 @@ class AttendanceStats
 
         $employedIds = Employee::employedOn($date)->pluck('id');
         $workingDay = WorkTime::isWorkingDay($day);
+        $leave = $this->leave->days($employedIds->all(), $date, $date);
+        $onLeave = collect(array_keys($leave));
+        $halfDay = collect($leave)->filter(fn (array $d) => $d[$date]['half'])->keys();
 
         return [
             'employed' => $employedIds->count(),
             'present' => $rows->count(),
-            'late' => $rows->filter(fn (object $r) => WorkTime::lateMinutes($date, (string) $r->clock_in) > 0)->count(),
+            'late' => $rows->reject(fn (object $r) => $halfDay->contains((int) $r->employee_id))
+                ->filter(fn (object $r) => WorkTime::lateMinutes($date, (string) $r->clock_in) > 0)->count(),
             'working' => $rows->whereNull('clock_out')->count(),
-            'absent' => $workingDay ? $employedIds->diff($rows->pluck('employee_id'))->count() : 0,
+            'absent' => $workingDay ? $employedIds->diff($rows->pluck('employee_id'))->diff($onLeave)->count() : 0,
+            'on_leave' => $workingDay ? $onLeave->diff($rows->pluck('employee_id'))->count() : 0,
             'is_working_day' => $workingDay,
         ];
     }
@@ -53,7 +61,56 @@ class AttendanceStats
         $date = $day->toDateString();
 
         return Employee::employedOn($date)
-            ->whereNotIn('id', Attendance::where('date', $date)->select('employee_id'));
+            ->whereNotIn('id', Attendance::where('date', $date)->select('employee_id'))
+            ->whereNotIn('id', $this->leave->employeeIdsOn($date));
+    }
+
+    /**
+     * Current employees absent (no attendance, no approved leave) on several working days in a
+     * row, counted back from yesterday. Five or more working days without written proof, after
+     * two written summons, ends the employment as a resignation (UU 27/2026 Pasal 231(j), 243),
+     * so HR needs to know early.
+     *
+     * @return list<array{employee: Employee, days: int, since: string}>
+     */
+    public function absentStreaks(int $atLeast = 3, int $lookBack = 10): array
+    {
+        $dates = [];
+        for ($d = today()->subDay(), $i = 0; count($dates) < $lookBack && $i < 40; $d = $d->subDay(), $i++) {
+            if (WorkTime::isWorkingDay($d)) {
+                $dates[] = $d->toDateString();   // newest first
+            }
+        }
+        if (count($dates) < $atLeast) {
+            return [];
+        }
+
+        $employees = Employee::current()->whereDate('join_date', '<=', $dates[0])
+            ->get(['id', 'name', 'employee_number', 'join_date', 'end_date'])->keyBy('id');
+        $present = Attendance::whereIn('date', $dates)->whereIn('employee_id', $employees->keys())->toBase()
+            ->get(['employee_id', 'date'])
+            ->mapWithKeys(fn (object $r) => [$r->employee_id.'|'.substr((string) $r->date, 0, 10) => true]);
+        $leave = $this->leave->days($employees->keys()->all(), $dates[count($dates) - 1], $dates[0]);
+
+        $out = [];
+        foreach ($employees as $id => $e) {
+            $days = 0;
+            $since = null;
+            $joined = $e->join_date->toDateString();
+            foreach ($dates as $date) {
+                if ($date < $joined || isset($present[$id.'|'.$date]) || isset($leave[$id][$date])) {
+                    break;
+                }
+                $days++;
+                $since = $date;
+            }
+            if ($days >= $atLeast) {
+                $out[] = ['employee' => $e, 'days' => $days, 'since' => (string) $since];
+            }
+        }
+        usort($out, fn (array $a, array $b) => [$b['days'], $a['employee']->name] <=> [$a['days'], $b['employee']->name]);
+
+        return $out;
     }
 
     /**
