@@ -5,6 +5,7 @@ use App\Models\Employee;
 use App\Services\AttendanceClock;
 use App\Services\AttendanceSpreadsheet;
 use App\Services\AttendanceStats;
+use App\Services\LeaveCalendar;
 use Carbon\CarbonImmutable;
 use Flux\Flux;
 use Illuminate\Validation\Rule;
@@ -211,11 +212,41 @@ new #[Title('Attendance')] class extends Component {
         return $employee;
     }
 
+    /** Approved full-day leave today: clocking in would make a worked day that is also charged as leave. */
+    private function onLeaveToday(Employee $employee): bool
+    {
+        $day = app(LeaveCalendar::class)->days([$employee->id], today()->toDateString(), today()->toDateString())[$employee->id][today()->toDateString()] ?? null;
+        if ($day && ! $day['half']) {
+            $this->addError('employee_id', "{$employee->name} is on approved leave today. If they came in after all, cancel or shorten the leave first (the days go back), then clock them in.");
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Leave per person on the shown day, for the list: a half day explains a late start, and a
+     * full day next to a clock-in needs HR to look.
+     *
+     * @return array<int, array{code: string, half: bool}>
+     */
+    #[Computed]
+    public function leaveOnDay(): array
+    {
+        $date = $this->day->toDateString();
+
+        return array_map(fn (array $days) => $days[$date], app(LeaveCalendar::class)->days(null, $date, $date));
+    }
+
     public function clockIn(AttendanceClock $clock): void
     {
         $this->authorize('manage-hr');
 
         if (! $employee = $this->chosenEmployee()) {
+            return;
+        }
+        if ($this->onLeaveToday($employee)) {
             return;
         }
 
@@ -348,6 +379,22 @@ new #[Title('Attendance')] class extends Component {
             text: ($n = $result['created'] + $result['updated']).' '.\Illuminate\Support\Str::plural('row', $n).' saved'.($result['skipped'] ? ", {$result['skipped']} existing rows kept." : '.'),
         );
 
+        // Scans are facts, so they're saved; but a worked day that is also approved leave is
+        // still charged to the balance. Tell HR which ones to sort out.
+        $dates = array_column($analysis['rows'], 'date');
+        if ($dates) {
+            $imported = array_flip(array_map(fn (array $r) => $r['employee_id'].'|'.$r['date'], $analysis['rows']));
+            $worked = array_values(array_filter(
+                app(LeaveCalendar::class)->worked(array_unique(array_column($analysis['rows'], 'employee_id')), min($dates), max($dates)),
+                fn (array $w) => isset($imported[$w['employee_id'].'|'.$w['date']]),
+            ));
+            if ($worked) {
+                $list = collect($worked)->take(5)->map(fn (array $w) => $w['name'].' ('.CarbonImmutable::parse($w['date'])->format('d M').')')->implode(', ');
+                Flux::toast(variant: 'warning', duration: 0, heading: 'Worked on approved leave days',
+                    text: $list.(count($worked) > 5 ? ' and '.(count($worked) - 5).' more' : '').'. The leave is still charged: cancel or shorten it on the Leave page if they really came in.');
+            }
+        }
+
         unset($this->attendances, $this->stats);   // refresh the list below
     }
 
@@ -471,7 +518,12 @@ new #[Title('Attendance')] class extends Component {
                         <flux:table.cell class="tabular-nums">{{ $a->clock_out?->format('H:i') ?? '–' }}</flux:table.cell>
                         <flux:table.cell align="end" class="hidden tabular-nums sm:table-cell">{{ $a->hoursWorked() ?? '–' }}</flux:table.cell>
                         <flux:table.cell>
-                            @if ($a->isLate())
+                            @php $lv = $this->leaveOnDay[$a->employee_id] ?? null; @endphp
+                            @if ($lv && ! $lv['half'])
+                                <flux:badge size="sm" color="amber" inset="top bottom" title="Approved leave is still charged for this day">Also on approved leave</flux:badge>
+                            @elseif ($lv)
+                                <flux:badge size="sm" color="violet" inset="top bottom">Half-day leave</flux:badge>
+                            @elseif ($a->isLate())
                                 <flux:badge size="sm" color="red" inset="top bottom">Late {{ $a->minutesLate() }} min</flux:badge>
                             @else
                                 <flux:badge size="sm" color="green" inset="top bottom">On time</flux:badge>

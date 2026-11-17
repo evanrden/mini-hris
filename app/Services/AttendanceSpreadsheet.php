@@ -153,7 +153,8 @@ class AttendanceSpreadsheet
             }
 
             $writer->addRow(new Row([]));
-            $writer->addRow(Row::fromValues(['Legend: H present, T late, A absent (alpa), C leave (cuti), S sick, I permission (izin), L worked on a day off, - day off. '
+            $writer->addRow(Row::fromValues(['Legend: H present, T late, A absent (alpa), C leave (cuti), S sick, I permission (izin), L worked on a day off, - day off, '
+                .'½C half a day of leave and worked the other half, ½A half a day of leave and absent the other half (each counts 0.5). '
                 .'C, S and I come from approved leave requests. Holidays follow the SKB 3 Menteri calendar. Rate % = days present / (working days - approved leave days).']));
         }, $widths);
     }

@@ -23,15 +23,18 @@ use Illuminate\Support\Facades\DB;
  * Plain rows and integer maths, no models per attendance: a month for 1,000 people is 20,000+
  * rows.
  *
- * @phpstan-type RecapRow array{employee: Employee, codes: array<int, string>, work_days: int, present: int,
- *     late_count: int, late_minutes: int, absent: int, leave: int, sick: int, permit: int, worked_off: int,
+ * Half a day of leave counts 0.5: worked the other half = 0.5 present (½C), didn't come =
+ * 0.5 absent (½A). So present + absent + leave always adds up to the working days.
+ *
+ * @phpstan-type RecapRow array{employee: Employee, codes: array<int, string>, work_days: int, present: int|float,
+ *     late_count: int, late_minutes: int, absent: int|float, leave: int|float, sick: int|float, permit: int|float, worked_off: int,
  *     no_clock_out: int, hours: float, rate: ?int}
  */
 class MonthlyRecap
 {
     /**
      * @return array{month: CarbonImmutable, until: ?CarbonImmutable, days: list<array{day: int, date: string, working: bool, counted: bool}>,
-     *     rows: list<RecapRow>, totals: array{work_days: int, present: int, late_count: int, late_minutes: int, absent: int, leave: int, sick: int, permit: int, rate: ?int}}
+     *     rows: list<RecapRow>, totals: array{work_days: int|float, present: int|float, late_count: int|float, late_minutes: int|float, absent: int|float, leave: int|float, sick: int|float, permit: int|float, rate: ?int}}
      */
     public function forMonth(CarbonImmutable $month, ?int $departmentId = null, string $search = ''): array
     {
@@ -111,7 +114,15 @@ class MonthlyRecap
                     $late = $lv && $lv['half'] ? 0 : WorkTime::lateFromRules($rules[$date], (string) $a->clock_in);
                     $row['hours'] += WorkTime::hoursWorked((string) $a->clock_in, $a->clock_out === null ? null : (string) $a->clock_out) ?? 0;
                     $row['no_clock_out'] += $a->clock_out === null ? 1 : 0;
-                    if ($day['working']) {
+                    if ($day['working'] && $lv && $lv['half']) {
+                        // Half a day of leave, worked the other half: half present, half leave,
+                        // matching the 0.5 day taken from the balance.
+                        $row['present'] += 0.5;
+                        $row[match ($lv['code']) {
+                            'S' => 'sick', 'I' => 'permit', default => 'leave'
+                        }] += 0.5;
+                        $row['codes'][$day['day']] = '½'.$lv['code'];
+                    } elseif ($day['working']) {
                         $row['present']++;
                         $row['late_count'] += $late > 0 ? 1 : 0;
                         $row['late_minutes'] += $late;
@@ -121,10 +132,18 @@ class MonthlyRecap
                         $row['codes'][$day['day']] = 'L';
                     }
                 } elseif ($day['working'] && $lv) {
-                    $row[match ($lv['code']) {
+                    $kind = match ($lv['code']) {
                         'S' => 'sick', 'I' => 'permit', default => 'leave'
-                    }]++;
-                    $row['codes'][$day['day']] = $lv['code'];
+                    };
+                    if ($lv['half']) {
+                        // Half a day of leave and nobody came for the other half.
+                        $row[$kind] += 0.5;
+                        $row['absent'] += 0.5;
+                        $row['codes'][$day['day']] = '½A';
+                    } else {
+                        $row[$kind]++;
+                        $row['codes'][$day['day']] = $lv['code'];
+                    }
                 } elseif ($day['working']) {
                     $row['absent']++;
                     $row['codes'][$day['day']] = 'A';
@@ -134,12 +153,15 @@ class MonthlyRecap
             }
 
             $row['hours'] = round($row['hours'], 1);
+            foreach (['present', 'absent', 'leave', 'sick', 'permit'] as $key) {
+                $row[$key] = self::whole((float) $row[$key]);   // half days of leave make .5
+            }
             $expected = $row['work_days'] - $row['leave'] - $row['sick'] - $row['permit'];
             $row['rate'] = $expected > 0 ? (int) round(min($row['present'], $expected) / $expected * 100) : null;
             $rows[] = $row;
         }
 
-        $sum = fn (string $key) => (int) array_sum(array_column($rows, $key));
+        $sum = fn (string $key) => self::whole((float) array_sum(array_column($rows, $key)));
         $workDays = $sum('work_days');
         $expected = $workDays - $sum('leave') - $sum('sick') - $sum('permit');
 
@@ -160,6 +182,14 @@ class MonthlyRecap
                 'rate' => $expected > 0 ? (int) round(min($sum('present'), $expected) / $expected * 100) : null,
             ],
         ];
+    }
+
+    /** 3.0 -> 3, 2.5 -> 2.5: half days show as .5 and whole days stay whole numbers. */
+    private static function whole(float $n): int|float
+    {
+        $n = round($n, 1);
+
+        return $n == floor($n) ? (int) $n : $n;
     }
 
     /** Working days in the whole month, from the calendar (for the header). */

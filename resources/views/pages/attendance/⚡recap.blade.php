@@ -86,7 +86,8 @@ new #[Title('Monthly recap')] class extends Component {
         $r = $this->recap;
         $t = $r['totals'];
         // "!" so the code colours win over the table cell's own text colour.
-        $codeColor = fn (string $c) => match ($c) {
+        // "½C" = half a day of leave, worked the other half; "½A" = half leave, absent the other half.
+        $codeColor = fn (string $c) => match (str_starts_with($c, '½') ? substr($c, strlen('½')) : $c) {
             'H' => 'text-green-700! dark:text-green-400!',
             'T' => 'font-semibold text-red-600! dark:text-red-400!',
             'A' => 'font-semibold text-zinc-900! bg-zinc-200! dark:bg-zinc-600! dark:text-white!',
@@ -217,7 +218,9 @@ new #[Title('Monthly recap')] class extends Component {
         <span class="text-violet-700 dark:text-violet-300">C</span> leave (cuti),
         <span class="text-amber-700 dark:text-amber-300">S</span> sick,
         <span class="text-sky-700 dark:text-sky-300">I</span> permission (izin),
-        <span class="text-blue-600 dark:text-blue-400">L</span> worked on a day off, &ndash; day off or holiday.
+        <span class="text-blue-600 dark:text-blue-400">L</span> worked on a day off, &ndash; day off or holiday;
+        <span class="text-violet-700 dark:text-violet-300">½C</span> half a day of leave, worked the other half,
+        <span class="font-semibold">½A</span> half a day of leave, absent the other half (each counts 0.5).
         C, S and I come from approved leave requests. Rate = days present &divide; (working days &minus; approved leave).
     </flux:text>
 </section>

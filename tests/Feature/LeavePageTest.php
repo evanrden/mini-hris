@@ -278,7 +278,7 @@ class LeavePageTest extends TestCase
         $this->present($e, '2026-11-09', '12:30');
 
         $row = collect(app(MonthlyRecap::class)->forMonth(CarbonImmutable::parse('2026-11-01'))['rows'])->firstWhere('employee.id', $e->id);
-        $this->assertSame('H', $row['codes'][9]);
+        $this->assertSame('½C', $row['codes'][9]);   // half leave, worked the other half (review 5)
         $this->assertSame(0, $row['late_count']);
         $this->assertSame(0, app(AttendanceStats::class)->forDay(CarbonImmutable::parse('2026-11-09'))['late']);
     }

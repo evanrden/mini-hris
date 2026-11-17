@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Attendance;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
@@ -92,6 +93,19 @@ class LeaveService
                 $errors['end'] ??= 'Maternity leave is at most 6 months: 3, plus up to 3 more with a doctor\'s letter.';
             } elseif ($end->gt($three) && ! $hasLetter) {
                 $errors['attachment'] = 'More than 3 months of maternity leave needs a doctor\'s letter (Pasal 121(2)).';
+            }
+        }
+
+        // A day they already worked can't be a day of (full-day) leave: the recap would show
+        // them present while the balance still lost the day.
+        if (! $halfDay) {
+            $worked = Attendance::where('employee_id', $employee->id)
+                ->whereBetween('date', [$start->toDateString(), $end->toDateString()])->orderBy('date')->pluck('date')
+                ->map(fn ($d) => substr((string) $d, 0, 10))
+                ->first(fn (string $d) => $type->countsCalendarDays() || WorkTime::isWorkingDay($d));
+            if ($worked) {
+                $errors['start'] ??= "{$employee->name} came in to work on ".CarbonImmutable::parse($worked)->format('d M Y')
+                    .'. Leave can\'t cover a day they worked: change the dates, or ask for half a day.';
             }
         }
 

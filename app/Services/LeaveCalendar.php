@@ -48,13 +48,50 @@ class LeaveCalendar
         return $out;
     }
 
-    /** Employee ids with approved leave covering $date, as a subquery. */
+    /**
+     * Employee ids with approved full-day leave on $date, as a subquery. Someone on half a day of
+     * leave is still expected for the other half, so they aren't in it.
+     */
     public function employeeIdsOn(string $date): Builder
     {
         return DB::table('leave_requests')
             ->where('status', LeaveRequest::APPROVED)
+            ->where('half_day', false)
             ->where('start_date', '<=', $date)
             ->where('end_date', '>=', $date)
             ->select('employee_id');
+    }
+
+    /**
+     * Days someone has attendance AND approved full-day leave: they came in on a day off they
+     * were given. The leave is still charged, so HR has to cancel or shorten it (or fix the
+     * attendance). Shown on the attendance page and after an import.
+     *
+     * @param  array<array-key, mixed>|null  $employeeIds  null = everyone
+     * @return list<array{employee_id: int, name: string, date: string}>
+     */
+    public function worked(?array $employeeIds, string $from, string $to): array
+    {
+        $leave = $this->days($employeeIds, $from, $to);
+        if (! $leave) {
+            return [];
+        }
+
+        $rows = DB::table('attendances')->join('employees', 'employees.id', '=', 'attendances.employee_id')
+            ->whereIn('attendances.employee_id', array_keys($leave))
+            ->whereBetween('attendances.date', [$from, $to])
+            ->orderBy('attendances.date')->orderBy('employees.name')
+            ->get(['attendances.employee_id', 'attendances.date', 'employees.name']);
+
+        $out = [];
+        foreach ($rows as $r) {
+            $date = substr((string) $r->date, 0, 10);
+            $day = $leave[(int) $r->employee_id][$date] ?? null;
+            if ($day && ! $day['half']) {
+                $out[] = ['employee_id' => (int) $r->employee_id, 'name' => (string) $r->name, 'date' => $date];
+            }
+        }
+
+        return $out;
     }
 }

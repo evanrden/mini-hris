@@ -17,7 +17,8 @@ class AttendanceStats
     public function __construct(private LeaveCalendar $leave) {}
 
     /**
-     * Absent = on the payroll that day, a working day, no attendance row and no approved leave.
+     * Absent = on the payroll that day, a working day, no attendance row and no approved full-day
+     * leave (half a day of leave still leaves the other half to work).
      * New hires who hadn't started, people who had already left, and days off (weekends,
      * holidays) are never absent. Someone on a half-day leave who comes in later isn't late.
      *
@@ -31,8 +32,9 @@ class AttendanceStats
         $employedIds = Employee::employedOn($date)->pluck('id');
         $workingDay = WorkTime::isWorkingDay($day);
         $leave = $this->leave->days($employedIds->all(), $date, $date);
-        $onLeave = collect(array_keys($leave));
+        // Half a day of leave: still expected for the other half, so absent if they don't come.
         $halfDay = collect($leave)->filter(fn (array $d) => $d[$date]['half'])->keys();
+        $onLeave = collect(array_keys($leave))->diff($halfDay);
 
         return [
             'employed' => $employedIds->count(),
@@ -98,7 +100,8 @@ class AttendanceStats
             $since = null;
             $joined = $e->join_date->toDateString();
             foreach ($dates as $date) {
-                if ($date < $joined || isset($present[$id.'|'.$date]) || isset($leave[$id][$date])) {
+                // Half a day of leave doesn't explain a day nobody came in.
+                if ($date < $joined || isset($present[$id.'|'.$date]) || (isset($leave[$id][$date]) && ! $leave[$id][$date]['half'])) {
                     break;
                 }
                 $days++;
