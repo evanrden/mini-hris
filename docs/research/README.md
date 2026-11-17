@@ -1,12 +1,18 @@
 # What an Indonesian HRIS needs: research summary (Nov 2026)
 
-Three research reports sit in this folder. This page pulls them together and turns them into the build plan for Mini HRIS.
+Three research reports sit in this folder. This page pulls them together and turns them into the build plan for Mini HRIS. Topic reports added later are listed below the table.
 
 | File | Covers |
 |---|---|
 | `01-indonesian-hris-products.md` | 9 local HRIS products (Talenta, Gadjian, LinovHR, KantorKu, CATAPA, GreatDay, Hadirr, GajiHub, SunFish) compared module by module, with pricing |
 | `02-payroll-and-labour-rules-2026.md` | PPh 21 TER, BPJS, overtime, THR, leave, contracts, UMP 2026, UU PDP, with regulation numbers and a worked tax example |
 | `03-hris-developer-jobs-and-plantation-needs.md` | 16 HRIS developer job postings tagged by skill, plantation HR needs (BHL, premi, catu beras, multi-PT), interview questions |
+
+Later topic reports:
+- `05`: attendance modules and fingerprint data;
+- `06`: employee data, org and lifecycle;
+- `12`: payroll rules check (2026 rates, TER tables);
+- `14`, with `14b` and `14c`: leave. This covers the rules checked against UU 27/2026, UU KIA and PP 35/36; how seven HRIS products do leave; and the design for Mini HRIS.
 
 Numbers marked unverified in the source reports need checking against the regulation PDF before they go into code. The TER tables need this most, because they were copied from a poor scan.
 

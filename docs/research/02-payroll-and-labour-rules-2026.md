@@ -212,6 +212,8 @@ Engine numbers were computed in Python. The method matches the official PMK 168 
 
 **From 28 Oct 2026: UU 27/2026 Pasal 118–125 & 149** ✅ [1]. Before that: UU 13/2003 jo. UU 6/2023 + UU 4/2024 (KIA).
 
+> `14-leave-rules-and-design.md` (16 Nov 2026) replaces the detail here. It was checked line by line against the statute. Two corrections: a wife's miscarriage is paid as 2 days + up to 3 more (Pasal 149(4)e), and 5 working days absent in a row without written proof can end the job as a resignation (Pasal 231(j), 243).
+
 | Type | Entitlement | Pay | Article |
 |---|---|---|---|
 | Annual leave | **≥ 12 working days** after **12 months continuous** service | full | 118(5), 123(1) |
