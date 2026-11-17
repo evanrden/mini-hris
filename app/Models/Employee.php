@@ -168,6 +168,12 @@ class Employee extends Model
         return $this->hasMany(Attendance::class);
     }
 
+    /** @return HasMany<LeaveRequest, $this> */
+    public function leaveRequests(): HasMany
+    {
+        return $this->hasMany(LeaveRequest::class);
+    }
+
     /** @return HasMany<AttendancePunch, $this> */
     public function punches(): HasMany
     {

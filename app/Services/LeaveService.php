@@ -1,0 +1,228 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Employee;
+use App\Models\LeaveRequest;
+use App\Models\LeaveType;
+use App\Models\User;
+use App\Support\WorkTime;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Leave requests: counting the days, the legal checks, and approve / reject / cancel.
+ * The numbers come from UU 27/2026 and UU 4/2024; see docs/research/14 for each one.
+ */
+class LeaveService
+{
+    public function __construct(private LeaveBalances $balances) {}
+
+    /**
+     * Days a request counts. Working-day types skip weekends, holidays and cuti bersama (the
+     * same calendar as attendance); long rest and maternity count calendar days.
+     */
+    public function countDays(LeaveType $type, CarbonImmutable $start, CarbonImmutable $end, bool $halfDay = false): float
+    {
+        if ($end->lt($start)) {
+            return 0;
+        }
+        if ($type->countsCalendarDays()) {
+            return (float) ($start->diffInDays($end) + 1);
+        }
+
+        $days = 0;
+        for ($d = $start; $d->lte($end); $d = $d->addDay()) {
+            $days += WorkTime::isWorkingDay($d) ? 1 : 0;
+        }
+
+        return $halfDay && $days === 1 ? 0.5 : (float) $days;
+    }
+
+    /**
+     * Every legal and practical check for a request. Returns the days it counts and the
+     * problems found, keyed by form field.
+     *
+     * @return array{days: float, errors: array<string, string>}
+     */
+    public function check(Employee $employee, LeaveType $type, CarbonImmutable $start, CarbonImmutable $end,
+        bool $halfDay = false, bool $hasLetter = false, ?int $ignoreRequestId = null, bool $countPending = true): array
+    {
+        $errors = [];
+        $days = 0.0;
+        $range = $start->format('d M Y').($start->eq($end) ? '' : ' to '.$end->format('d M Y'));
+
+        if ($end->lt($start)) {
+            return ['days' => 0, 'errors' => ['end' => 'The last day is before the first day.']];
+        }
+        if ($start->diffInDays($end) > 365) {
+            return ['days' => 0, 'errors' => ['end' => 'One request can cover at most a year.']];
+        }
+        if (! $type->active) {
+            $errors['type'] = 'This leave type is switched off.';
+        }
+        if ($type->gender !== null && $employee->gender === null) {
+            $errors['type'] = "Set {$employee->name}'s gender on the employee record first.";
+        } elseif (! $type->isFor($employee->gender)) {
+            $errors['type'] = "{$type->name} is for ".($type->gender === 'F' ? 'women' : 'men').' only.';
+        }
+        if ($start->lt($employee->join_date)) {
+            $errors['start'] = "{$employee->name} joined on {$employee->join_date->format('d M Y')}.";
+        }
+        if ($employee->end_date && $end->gt($employee->end_date)) {
+            $errors['end'] = "{$employee->name}'s last working day is {$employee->end_date->format('d M Y')}.";
+        }
+        if ($halfDay && (! $type->half_day || ! $start->eq($end))) {
+            $errors['halfDay'] = $type->half_day ? 'A half day is a single day.' : "{$type->name} can't be taken as a half day.";
+        }
+
+        $days = $this->countDays($type, $start, $end, $halfDay && ! isset($errors['halfDay']));
+        if ($days <= 0) {
+            $errors['end'] ??= 'No working days in those dates (weekends and holidays don\'t count).';
+        }
+        if ($type->max_days !== null && $days > $type->max_days) {
+            $errors['end'] ??= "{$type->name} is at most {$type->max_days} ".str('working day')->plural($type->max_days)." ({$type->law}).";
+        }
+
+        if ($type->code === LeaveType::MATERNITY) {
+            $three = $start->addMonthsNoOverflow(3)->subDay();
+            $six = $start->addMonthsNoOverflow(6)->subDay();
+            if ($end->gt($six)) {
+                $errors['end'] ??= 'Maternity leave is at most 6 months: 3, plus up to 3 more with a doctor\'s letter.';
+            } elseif ($end->gt($three) && ! $hasLetter) {
+                $errors['attachment'] = 'More than 3 months of maternity leave needs a doctor\'s letter (Pasal 121(2)).';
+            }
+        }
+
+        $clash = LeaveRequest::with('type:id,name')->active()
+            ->where('employee_id', $employee->id)
+            ->overlapping($start->toDateString(), $end->toDateString())
+            ->when($ignoreRequestId, fn ($q) => $q->whereKeyNot($ignoreRequestId))
+            ->first();
+        if ($clash) {
+            $errors['start'] ??= "Overlaps with {$clash->type->name}, {$clash->start_date->format('d M')} to {$clash->end_date->format('d M Y')} ({$clash->statusLabel()}).";
+        }
+
+        if ($type->uses_balance && $days > 0 && ! isset($errors['type'])) {
+            $available = $this->balances->available($employee->id, $type->id, $start->toDateString());
+            $pending = $countPending ? $this->balances->pendingDays($employee->id, $type->id, $ignoreRequestId) : 0.0;
+            if ($available - $pending < $days) {
+                $errors['end'] ??= $this->balanceMessage($employee, $type, $start, $available, $pending, $days);
+            }
+        }
+
+        return ['days' => $days, 'errors' => $errors];
+    }
+
+    private function balanceMessage(Employee $employee, LeaveType $type, CarbonImmutable $start, float $available, float $pending, float $days): string
+    {
+        if ($available <= 0 && $pending <= 0) {
+            if ($type->code === LeaveType::ANNUAL && $start->lt($this->balances->firstAnnualDate($employee))) {
+                return "Annual leave starts after 12 months of work: from {$this->balances->firstAnnualDate($employee)->format('d M Y')} (Pasal 118(5)).";
+            }
+            if ($type->code === LeaveType::LONG_REST) {
+                return 'No long rest available. It comes after every 5 years of work; next on '
+                    .$this->balances->nextLongRestDate($employee, $start)->format('d M Y').' (Pasal 118(2)c).';
+            }
+
+            return "No {$type->name} left on {$start->format('d M Y')}.";
+        }
+
+        $left = $available - $pending;
+
+        return "Only {$this->num($left)} ".str('day')->plural($left == 1 ? 1 : 2).' left'
+            .($pending > 0 ? " ({$this->num($pending)} more waiting for approval)" : '')
+            .", this request needs {$this->num($days)}.";
+    }
+
+    private function num(float $n): string
+    {
+        return rtrim(rtrim(number_format($n, 1, '.', ''), '0'), '.');
+    }
+
+    /**
+     * File a request (status: waiting for approval). Days come from the balance only when it
+     * is approved.
+     *
+     * @param  array{employee_id: int, leave_type_id: int, start_date: string, end_date: string, half_day?: bool, reason?: ?string, attachment_path?: ?string, attachment_name?: ?string}  $data
+     */
+    public function file(array $data, User $by): LeaveRequest
+    {
+        return DB::transaction(function () use ($data, $by) {
+            $this->balances->lock($data['employee_id']);
+            $employee = Employee::findOrFail($data['employee_id']);
+            $type = LeaveType::findOrFail($data['leave_type_id']);
+            $start = CarbonImmutable::parse($data['start_date']);
+            $end = CarbonImmutable::parse($data['end_date']);
+            $halfDay = (bool) ($data['half_day'] ?? false);
+
+            $result = $this->check($employee, $type, $start, $end, $halfDay, ! empty($data['attachment_path']));
+            if ($result['errors']) {
+                throw ValidationException::withMessages($result['errors']);
+            }
+
+            return LeaveRequest::create([
+                'employee_id' => $employee->id, 'leave_type_id' => $type->id,
+                'start_date' => $start, 'end_date' => $end, 'half_day' => $halfDay, 'days' => $result['days'],
+                'reason' => ($data['reason'] ?? null) ?: null,
+                'attachment_path' => $data['attachment_path'] ?? null, 'attachment_name' => $data['attachment_name'] ?? null,
+                'status' => LeaveRequest::PENDING, 'requested_by' => $by->id,
+            ]);
+        });
+    }
+
+    /** Approve: checked again (the balance may have changed), then the days are taken. */
+    public function approve(LeaveRequest $request, User $by, ?string $note = null): void
+    {
+        DB::transaction(function () use ($request, $by, $note) {
+            $this->balances->lock($request->employee_id);
+            $request->refresh();
+            if (! $request->isPending()) {
+                throw ValidationException::withMessages(['request' => 'This request was already '.strtolower($request->statusLabel()).'.']);
+            }
+
+            $result = $this->check($request->employee, $request->type, $request->start_date, $request->end_date,
+                $request->half_day, $request->attachment_path !== null, $request->id, countPending: false);
+            if ($result['errors']) {
+                throw ValidationException::withMessages(['request' => 'Can\'t approve: '.implode(' ', $result['errors'])]);
+            }
+
+            $request->update(['status' => LeaveRequest::APPROVED, 'decided_by' => $by->id, 'decided_at' => now(), 'decision_note' => $note ?: null]);
+            if ($request->type->uses_balance) {
+                $this->balances->charge($request, $by);
+            }
+            if ($request->type->code === LeaveType::LONG_REST) {
+                $this->balances->forfeitAnnualFor($request, $by);
+            }
+        });
+    }
+
+    public function reject(LeaveRequest $request, User $by, ?string $note = null): void
+    {
+        DB::transaction(function () use ($request, $by, $note) {
+            $this->balances->lock($request->employee_id);
+            $request->refresh();
+            if (! $request->isPending()) {
+                throw ValidationException::withMessages(['request' => 'Only a request waiting for approval can be rejected.']);
+            }
+            $request->update(['status' => LeaveRequest::REJECTED, 'decided_by' => $by->id, 'decided_at' => now(), 'decision_note' => $note ?: null]);
+        });
+    }
+
+    /** Cancel a waiting or approved request. Approved days go back to the balance. */
+    public function cancel(LeaveRequest $request, User $by, ?string $note = null): void
+    {
+        DB::transaction(function () use ($request, $by, $note) {
+            $this->balances->lock($request->employee_id);
+            $request->refresh();
+            if (! in_array($request->status, [LeaveRequest::PENDING, LeaveRequest::APPROVED], true)) {
+                throw ValidationException::withMessages(['request' => 'This request was already '.strtolower($request->statusLabel()).'.']);
+            }
+            if ($request->isApproved()) {
+                $this->balances->reverse($request, $by, 'Cancelled: days returned');
+            }
+            $request->update(['status' => LeaveRequest::CANCELLED, 'decided_by' => $by->id, 'decided_at' => now(), 'decision_note' => $note ?: null]);
+        });
+    }
+}

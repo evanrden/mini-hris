@@ -51,4 +51,24 @@ return [
     */
     'blind_index_key' => env('HRIS_BLIND_INDEX_KEY'),
 
+    /*
+    | Leave (docs/research/14). Annual leave is given on each work anniversary: at least 12
+    | working days after 12 months (UU 27/2026 Pasal 118(5)); a company may give more.
+    */
+    'annual_leave_days' => (int) env('HRIS_ANNUAL_LEAVE_DAYS', 12),
+
+    /*
+    | How long given leave stays usable, in months (0 = never expires). The law leaves this to
+    | the company (Pasal 118(7)); unused days that haven't expired are paid out when someone
+    | leaves (Pasal 232(4)).
+    */
+    'leave_expiry_months' => (int) env('HRIS_LEAVE_EXPIRY_MONTHS', 12),
+
+    /*
+    | Long rest (30 days every 5 years, Pasal 118(2)c) is new from 28 Oct 2026 and the law has no
+    | transition rule. Default: given for 5-year anniversaries from that date on. Leave it empty
+    | to also give it for an anniversary that fell before (the more generous reading).
+    */
+    'long_rest_from' => env('HRIS_LONG_REST_FROM', '2026-10-28'),
+
 ];
