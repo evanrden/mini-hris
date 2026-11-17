@@ -24,13 +24,14 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int|null $grant_id
  * @property int|null $leave_request_id
  * @property string $kind
+ * @property string|null $grant_key employee:type:date, unique, set on automatic grants only
  * @property float $days
  * @property CarbonImmutable $date
  * @property CarbonImmutable|null $expires_on
  * @property string|null $note
  * @property int|null $user_id
  */
-#[Fillable(['employee_id', 'leave_type_id', 'grant_id', 'leave_request_id', 'kind', 'days', 'date', 'expires_on', 'note', 'user_id'])]
+#[Fillable(['employee_id', 'leave_type_id', 'grant_id', 'leave_request_id', 'kind', 'grant_key', 'days', 'date', 'expires_on', 'note', 'user_id'])]
 class LeaveBalanceEntry extends Model
 {
     use HasPlainDates;

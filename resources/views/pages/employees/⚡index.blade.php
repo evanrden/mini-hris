@@ -361,11 +361,12 @@ new #[Title('Employees')] class extends Component {
     #[Computed]
     public function deleting(): ?Employee
     {
-        return $this->deletingId ? Employee::withCount(['attendances', 'punches'])->find($this->deletingId) : null;
+        return $this->deletingId ? Employee::withCount(['attendances', 'punches', 'leaveRequests'])->find($this->deletingId) : null;
     }
 
     /**
-     * Employees with attendance history are never deleted (payroll, tax and audits need it).
+     * Employees with attendance or leave history are never deleted (payroll, tax, the leave
+     * payout of Pasal 232(4) and audits need it).
      * Their last working day is set to today instead (an earlier one is kept).
      *
      * The history check runs again inside the transaction, and the database itself refuses to
@@ -382,7 +383,7 @@ new #[Title('Employees')] class extends Component {
         }
 
         $deleted = DB::transaction(function () use ($employee) {
-            if (! $employee->attendances()->exists() && ! $employee->punches()->exists()) {
+            if (! $employee->attendances()->exists() && ! $employee->punches()->exists() && ! $employee->leaveRequests()->exists()) {
                 try {
                     // A nested transaction is a savepoint: if the delete fails, only the savepoint
                     // is rolled back. On PostgreSQL a failed statement would otherwise abort the
@@ -629,25 +630,25 @@ new #[Title('Employees')] class extends Component {
     {{-- Delete / deactivate confirmation --}}
     <flux:modal name="confirm-delete" class="min-w-[22rem] max-w-md">
         <div class="space-y-6">
-            @if (($this->deleting?->attendances_count + $this->deleting?->punches_count))
+            @if (($this->deleting?->attendances_count + $this->deleting?->punches_count + $this->deleting?->leave_requests_count))
                 <div>
                     <flux:heading size="lg">Deactivate {{ $this->deleting->name }}?</flux:heading>
                     <flux:text class="mt-2">
-                        This employee has {{ $this->deleting->attendances_count }} attendance {{ \Illuminate\Support\Str::plural('record', $this->deleting->attendances_count) }} and {{ $this->deleting->punches_count }} {{ \Illuminate\Support\Str::plural('scan', $this->deleting->punches_count) }}, so they can't be deleted.
+                        This employee has {{ $this->deleting->attendances_count }} attendance {{ \Illuminate\Support\Str::plural('record', $this->deleting->attendances_count) }}, {{ $this->deleting->punches_count }} {{ \Illuminate\Support\Str::plural('scan', $this->deleting->punches_count) }} and {{ $this->deleting->leave_requests_count }} leave {{ \Illuminate\Support\Str::plural('request', $this->deleting->leave_requests_count) }}, so they can't be deleted.
                         Today becomes their last working day, and their history is kept for payroll and audits.
                     </flux:text>
                 </div>
             @else
                 <div>
                     <flux:heading size="lg">Delete this employee?</flux:heading>
-                    <flux:text class="mt-2">They have no attendance history, so the record is removed permanently.</flux:text>
+                    <flux:text class="mt-2">They have no attendance or leave history, so the record is removed permanently.</flux:text>
                 </div>
             @endif
             <div class="flex justify-end gap-2">
                 <flux:modal.close>
                     <flux:button variant="ghost">Cancel</flux:button>
                 </flux:modal.close>
-                <flux:button variant="danger" wire:click="delete">{{ ($this->deleting?->attendances_count + $this->deleting?->punches_count) ? 'Deactivate' : 'Delete' }}</flux:button>
+                <flux:button variant="danger" wire:click="delete">{{ ($this->deleting?->attendances_count + $this->deleting?->punches_count + $this->deleting?->leave_requests_count) ? 'Deactivate' : 'Delete' }}</flux:button>
             </div>
         </div>
     </flux:modal>

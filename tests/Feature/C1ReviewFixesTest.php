@@ -256,7 +256,7 @@ class C1ReviewFixesTest extends TestCase
         $this->actingAs(User::factory()->create());
 
         Livewire::test('pages::employees.index')->call('confirmDelete', $e->id)
-            ->assertSee('1 attendance record and 0 scans')->assertDontSee('1 attendance records');
+            ->assertSee('1 attendance record, 0 scans and 0 leave requests')->assertDontSee('1 attendance records');
     }
 
     public function test_seeded_demo_cases_are_realistic(): void

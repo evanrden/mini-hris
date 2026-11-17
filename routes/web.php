@@ -16,7 +16,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('attendance/recap/export', [AttendanceExportController::class, 'recap'])->middleware('throttle:20,1')->name('attendance.recap.export');
     Route::livewire('holidays', 'pages::holidays.index')->name('holidays.index');
     Route::livewire('leave', 'pages::leave.index')->name('leave.index');
-    Route::get('leave/{leaveRequest}/attachment', LeaveAttachmentController::class)->middleware('throttle:30,1')->name('leave.attachment');
+    Route::get('leave/{id}/attachment', LeaveAttachmentController::class)->whereNumber('id')->middleware('throttle:30,1')->name('leave.attachment');
     Route::get('attendance/export', [AttendanceExportController::class, 'export'])->middleware('throttle:20,1')->name('attendance.export');
     Route::get('attendance/template', [AttendanceExportController::class, 'template'])->middleware('throttle:20,1')->name('attendance.template');
     Route::get('attendance/sample-scans', [AttendanceExportController::class, 'sampleScans'])->middleware('throttle:20,1')->name('attendance.sample-scans');

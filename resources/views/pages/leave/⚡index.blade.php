@@ -114,7 +114,7 @@ new #[Title('Leave')] class extends Component {
     #[Computed]
     public function requests()
     {
-        return LeaveRequest::with(['employee:id,name,employee_number', 'type:id,name,code,recap_code,requires_attachment,uses_balance', 'decider:id,name'])
+        return LeaveRequest::with(['employee:id,name,employee_number', 'type:id,name,code,recap_code,requires_attachment,uses_balance', 'decider:id,name', 'canceller:id,name'])
             ->when($this->status !== 'all', fn ($q) => $q->where('status', $this->status))
             ->when($this->type !== '', fn ($q) => $q->where('leave_type_id', (int) $this->type))
             ->when(trim($this->search) !== '', fn ($q) => $q->whereIn('employee_id', Employee::search(trim($this->search))->select('id')))
@@ -279,9 +279,12 @@ new #[Title('Leave')] class extends Component {
                 'attachment_path' => $path ?: null,
                 'attachment_name' => $path ? mb_substr($this->attachment->getClientOriginalName(), 0, 150) : null,
             ], auth()->user());
-        } catch (ValidationException $e) {
+        } catch (\Throwable $e) {
             if ($path) {
                 Storage::disk('local')->delete($path);
+            }
+            if (! $e instanceof ValidationException) {
+                throw $e;
             }
             $map = ['type' => 'leave_type_id'];
             foreach ($e->errors() as $field => $messages) {
@@ -523,7 +526,7 @@ new #[Title('Leave')] class extends Component {
                                     <div class="max-w-xs truncate text-xs text-zinc-500" title="{{ $r->reason }}">{{ $r->reason }}</div>
                                 @endif
                                 @if ($canManage && $r->attachment_path)
-                                    <a href="{{ route('leave.attachment', $r) }}" class="text-xs text-[var(--color-accent-content)] underline">{{ $r->attachment_name ?: 'Attachment' }}</a>
+                                    <a href="{{ route('leave.attachment', $r->id) }}" class="text-xs text-[var(--color-accent-content)] underline">{{ $r->attachment_name ?: 'Attachment' }}</a>
                                 @elseif ($r->missingLetter() && in_array($r->status, ['pending', 'approved'], true))
                                     <flux:badge size="sm" color="orange" inset="top bottom">No doctor's letter: unpaid until added</flux:badge>
                                 @endif
@@ -535,11 +538,14 @@ new #[Title('Leave')] class extends Component {
                             <flux:table.cell align="end" class="tabular-nums">{{ $days($r->days) }}</flux:table.cell>
                             <flux:table.cell>
                                 <flux:badge size="sm" inset="top bottom" :color="$statusColor[$r->status] ?? 'zinc'">{{ $r->statusLabel() }}</flux:badge>
-                                @if ($r->decider && $r->status !== 'pending')
-                                    <div class="mt-0.5 max-w-48 truncate text-xs text-zinc-500" title="{{ $r->decision_note }}">by {{ $r->decider->name }}</div>
-                                    @if ($r->decision_note)
-                                        <div class="max-w-48 truncate text-xs text-zinc-500" title="{{ $r->decision_note }}">{{ $r->decision_note }}</div>
-                                    @endif
+                                @if ($r->decider)
+                                    <div class="mt-0.5 max-w-48 truncate text-xs text-zinc-500">{{ $r->status === 'rejected' ? 'Rejected' : 'Approved' }} by {{ $r->decider->name }}</div>
+                                @endif
+                                @if ($r->canceller)
+                                    <div class="max-w-48 truncate text-xs text-zinc-500">Cancelled by {{ $r->canceller->name }}{{ $r->cancelled_at ? ', '.$r->cancelled_at->format('j M') : '' }}</div>
+                                @endif
+                                @if ($canManage && $r->decision_note)
+                                    <div class="max-w-48 truncate text-xs text-zinc-500" title="{{ $r->decision_note }}">{{ $r->decision_note }}</div>
                                 @endif
                             </flux:table.cell>
                             @if ($canManage)
@@ -615,7 +621,12 @@ new #[Title('Leave')] class extends Component {
                                     <span class="text-zinc-400">&ndash;</span>
                                 @endif
                             </flux:table.cell>
-                            <flux:table.cell align="end" class="tabular-nums">{{ $b['long_rest'] > 0 ? $days($b['long_rest']) : '–' }}</flux:table.cell>
+                            <flux:table.cell align="end" class="tabular-nums">
+                                {{ $b['long_rest'] > 0 ? $days($b['long_rest']) : '–' }}
+                                @if ($b['long_rest_pending'] > 0)
+                                    <div class="text-xs text-amber-600 dark:text-amber-400">{{ $days($b['long_rest_pending']) }} waiting</div>
+                                @endif
+                            </flux:table.cell>
                             @if ($canManage)
                                 <flux:table.cell align="end" class="whitespace-nowrap">
                                     <flux:button size="sm" variant="ghost" icon="plus" wire:click="openNewFor({{ $e->id }})">Request</flux:button>

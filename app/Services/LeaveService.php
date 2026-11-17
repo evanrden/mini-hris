@@ -86,8 +86,8 @@ class LeaveService
         }
 
         if ($type->code === LeaveType::MATERNITY) {
-            $three = $start->addMonthsNoOverflow(3)->subDay();
-            $six = $start->addMonthsNoOverflow(6)->subDay();
+            $three = $this->lastDayOfMonths($start, 3);
+            $six = $this->lastDayOfMonths($start, 6);
             if ($end->gt($six)) {
                 $errors['end'] ??= 'Maternity leave is at most 6 months: 3, plus up to 3 more with a doctor\'s letter.';
             } elseif ($end->gt($three) && ! $hasLetter) {
@@ -113,6 +113,20 @@ class LeaveService
         }
 
         return ['days' => $days, 'errors' => $errors];
+    }
+
+    /**
+     * The last day of a period of $months months starting on $start: 10 Nov + 3 months runs to
+     * 9 Feb. When the start day doesn't exist in the target month (30 Nov, 31 Aug), the period
+     * runs to the end of that month (28 Feb, 30 Nov), not a day before it.
+     */
+    private function lastDayOfMonths(CarbonImmutable $start, int $months): CarbonImmutable
+    {
+        $target = $start->startOfMonth()->addMonths($months);
+
+        return $start->day > $target->daysInMonth
+            ? $target->endOfMonth()->startOfDay()
+            : $target->setDay($start->day)->subDay();
     }
 
     private function balanceMessage(Employee $employee, LeaveType $type, CarbonImmutable $start, float $available, float $pending, float $days): string
@@ -210,10 +224,13 @@ class LeaveService
         });
     }
 
-    /** Cancel a waiting or approved request. Approved days go back to the balance. */
-    public function cancel(LeaveRequest $request, User $by, ?string $note = null): void
+    /**
+     * Cancel a waiting or approved request. Approved days go back to the balance. Who approved
+     * it stays on record; who cancelled it is stored separately.
+     */
+    public function cancel(LeaveRequest $request, User $by): void
     {
-        DB::transaction(function () use ($request, $by, $note) {
+        DB::transaction(function () use ($request, $by) {
             $this->balances->lock($request->employee_id);
             $request->refresh();
             if (! in_array($request->status, [LeaveRequest::PENDING, LeaveRequest::APPROVED], true)) {
@@ -222,7 +239,7 @@ class LeaveService
             if ($request->isApproved()) {
                 $this->balances->reverse($request, $by, 'Cancelled: days returned');
             }
-            $request->update(['status' => LeaveRequest::CANCELLED, 'decided_by' => $by->id, 'decided_at' => now(), 'decision_note' => $note ?: null]);
+            $request->update(['status' => LeaveRequest::CANCELLED, 'cancelled_by' => $by->id, 'cancelled_at' => now()]);
         });
     }
 }

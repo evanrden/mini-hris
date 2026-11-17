@@ -23,7 +23,8 @@ class GrantLeave extends Command
         $created = 0;
 
         Employee::query()
-            ->whereDate('join_date', '<=', $today->subYear()->toDateString())
+            // A day of slack for 29 Feb joiners, whose anniversary is 28 Feb (grantDue decides exactly).
+            ->whereDate('join_date', '<=', $today->subYear()->addDay()->toDateString())
             ->where(fn ($q) => $q->whereNull('end_date')->orWhereDate('end_date', '>=', $today->subMonths(24)->toDateString()))
             ->orderBy('id')
             ->chunkById(200, function ($employees) use ($balances, $today, &$created) {

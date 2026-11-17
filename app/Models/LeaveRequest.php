@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * One leave request. The number of days is worked out when it is filed (working days skip
@@ -31,11 +32,14 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int|null $decided_by
  * @property CarbonImmutable|null $decided_at
  * @property string|null $decision_note
+ * @property int|null $cancelled_by
+ * @property CarbonImmutable|null $cancelled_at
  * @property-read Employee $employee
  * @property-read LeaveType $type
  */
 #[Fillable(['employee_id', 'leave_type_id', 'start_date', 'end_date', 'half_day', 'days', 'reason',
-    'attachment_path', 'attachment_name', 'status', 'requested_by', 'decided_by', 'decided_at', 'decision_note'])]
+    'attachment_path', 'attachment_name', 'status', 'requested_by', 'decided_by', 'decided_at', 'decision_note',
+    'cancelled_by', 'cancelled_at'])]
 class LeaveRequest extends Model
 {
     use HasPlainDates;
@@ -61,7 +65,18 @@ class LeaveRequest extends Model
             'half_day' => 'boolean',
             'days' => 'float',
             'decided_at' => 'immutable_datetime',
+            'cancelled_at' => 'immutable_datetime',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        // A doctor's letter is health data (UU PDP): it must not outlive its request.
+        static::deleted(function (LeaveRequest $request) {
+            if ($request->attachment_path) {
+                Storage::disk('local')->delete($request->attachment_path);
+            }
+        });
     }
 
     /** @return Attribute<CarbonImmutable|null, mixed> */
@@ -98,6 +113,12 @@ class LeaveRequest extends Model
     public function decider(): BelongsTo
     {
         return $this->belongsTo(User::class, 'decided_by');
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function canceller(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'cancelled_by');
     }
 
     /** @return HasMany<LeaveBalanceEntry, $this> */

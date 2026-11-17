@@ -8,6 +8,7 @@ use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -84,7 +85,9 @@ class LeaveBalances
             if ($anniversary->gt($today) || ($employee->end_date && $anniversary->gt($employee->end_date))) {
                 break;
             }
-            $expires = $this->expiryMonths() ? $anniversary->addMonthsNoOverflow($this->expiryMonths()) : null;
+            // Counted from the join date, not from the (clamped) anniversary: someone who joined on
+            // 29 Feb has a grant dated 28 Feb 2027 that must last until the next one on 29 Feb 2028.
+            $expires = $this->expiryMonths() ? $employee->join_date->addMonthsNoOverflow(12 * $years + $this->expiryMonths()) : null;
             if ($expires && $expires->lte($today)) {
                 continue;   // already expired: nothing left to give
             }
@@ -99,18 +102,25 @@ class LeaveBalances
         return $created;
     }
 
+    /**
+     * The unique grant_key makes a grant impossible to give twice, even when two grant runs
+     * overlap (a manual run during the nightly one, or two servers).
+     */
     private function grantOnce(Employee $employee, LeaveType $type, CarbonImmutable $date, ?CarbonImmutable $expires, int $days, string $note): int
     {
-        $exists = LeaveBalanceEntry::where('employee_id', $employee->id)->where('leave_type_id', $type->id)
-            ->where('kind', LeaveBalanceEntry::GRANT)->where('date', $date->toDateString())->exists();
-        if ($exists) {
+        $key = $employee->id.':'.$type->id.':'.$date->toDateString();
+        if (LeaveBalanceEntry::where('grant_key', $key)->exists()) {
             return 0;
         }
 
-        LeaveBalanceEntry::create([
-            'employee_id' => $employee->id, 'leave_type_id' => $type->id, 'kind' => LeaveBalanceEntry::GRANT,
-            'days' => $days, 'date' => $date, 'expires_on' => $expires, 'note' => $note,
-        ]);
+        try {
+            DB::transaction(fn () => LeaveBalanceEntry::create([
+                'employee_id' => $employee->id, 'leave_type_id' => $type->id, 'kind' => LeaveBalanceEntry::GRANT,
+                'grant_key' => $key, 'days' => $days, 'date' => $date, 'expires_on' => $expires, 'note' => $note,
+            ]));
+        } catch (UniqueConstraintViolationException) {
+            return 0;   // the other run was faster
+        }
 
         return 1;
     }
@@ -143,16 +153,16 @@ class LeaveBalances
      * $date, the first expiry date, and days waiting for approval.
      *
      * @param  list<int>  $employeeIds
-     * @return array<int, array{annual: float, long_rest: float, expires: ?string, pending: float}>
+     * @return array<int, array{annual: float, long_rest: float, expires: ?string, pending: float, long_rest_pending: float}>
      */
     public function overview(array $employeeIds, string $date): array
     {
         $annual = LeaveType::byCode(LeaveType::ANNUAL)->id;
         $longRest = LeaveType::byCode(LeaveType::LONG_REST)->id;
-        /** @var array<int, array{annual: float, long_rest: float, expires: ?string, pending: float}> $out */
+        /** @var array<int, array{annual: float, long_rest: float, expires: ?string, pending: float, long_rest_pending: float}> $out */
         $out = [];
         foreach ($employeeIds as $id) {
-            $out[$id] = ['annual' => 0.0, 'long_rest' => 0.0, 'expires' => null, 'pending' => 0.0];
+            $out[$id] = ['annual' => 0.0, 'long_rest' => 0.0, 'expires' => null, 'pending' => 0.0, 'long_rest_pending' => 0.0];
         }
 
         $grants = LeaveBalanceEntry::query()
@@ -182,10 +192,10 @@ class LeaveBalances
 
         $pending = LeaveRequest::whereIn('employee_id', $employeeIds)->where('status', LeaveRequest::PENDING)
             ->whereIn('leave_type_id', [$annual, $longRest])
-            ->selectRaw('employee_id, sum(days) as total')->groupBy('employee_id')->toBase()->get();
+            ->selectRaw('employee_id, leave_type_id, sum(days) as total')->groupBy('employee_id', 'leave_type_id')->toBase()->get();
         foreach ($pending as $r) {
             if (isset($out[(int) $r->employee_id])) {
-                $out[(int) $r->employee_id]['pending'] = round((float) $r->total, 1);
+                $out[(int) $r->employee_id][(int) $r->leave_type_id === $annual ? 'pending' : 'long_rest_pending'] = round((float) $r->total, 1);
             }
         }
 
@@ -251,6 +261,14 @@ class LeaveBalances
      * like a use. Never below zero.
      */
     public function adjust(Employee $employee, LeaveType $type, float $days, string $note, User $by): void
+    {
+        DB::transaction(function () use ($employee, $type, $days, $note, $by) {
+            $this->lock($employee->id);   // like approvals: two changes can't spend the same days
+            $this->adjustLocked($employee, $type, $days, $note, $by);
+        });
+    }
+
+    private function adjustLocked(Employee $employee, LeaveType $type, float $days, string $note, User $by): void
     {
         $days = round($days, 1);
         if ($days > 0) {
