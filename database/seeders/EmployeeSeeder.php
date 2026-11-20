@@ -50,5 +50,10 @@ class EmployeeSeeder extends Seeder
                 ...$special,
             ]);
         }
+
+        // Fixed allowances (tunjangan tetap, e.g. position and transport): in the overtime
+        // hourly wage. Interns get an allowance (uang saku), not a wage, so none here.
+        Employee::where('employment_status', 'permanent')->update(['fixed_allowance' => 1_000_000]);
+        Employee::where('employment_status', 'contract')->update(['fixed_allowance' => 500_000]);
     }
 }

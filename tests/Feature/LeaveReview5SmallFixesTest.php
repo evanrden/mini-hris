@@ -52,7 +52,7 @@ class LeaveReview5SmallFixesTest extends TestCase
         $this->actingAs(User::factory()->create());
 
         Livewire::test('pages::employees.index')->call('confirmDelete', $e->id)
-            ->assertSee('0 attendance records, 0 scans and 1 leave request')
+            ->assertSee('0 attendance records, 0 scans, 1 leave and 0 overtime requests')
             ->call('delete');
 
         $this->assertNotNull($e->fresh());

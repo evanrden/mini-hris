@@ -92,13 +92,21 @@ final class WorkTime
         return self::$startTimes[$raw] ??= self::parseStartTime(trim($raw));
     }
 
-    private static function parseStartTime(string $raw): string
+    private static function parseStartTime(string $raw, string $setting = 'HRIS_WORK_START'): string
     {
         if (! preg_match('/^(\d{1,2})[:.](\d{2})(?:[:.]\d{2})?$/', $raw, $m) || (int) $m[1] > 23 || (int) $m[2] > 59) {
-            throw new InvalidArgumentException("HRIS_WORK_START must be a time like 08:00, not \"{$raw}\".");
+            throw new InvalidArgumentException("{$setting} must be a time like 08:00, not \"{$raw}\".");
         }
 
         return sprintf('%02d:%02d', $m[1], $m[2]);
+    }
+
+    /** The office end time from HRIS_WORK_END as "HH:MM": overtime on a working day starts after it. */
+    public static function endTime(): string
+    {
+        $raw = (string) config('hris.work_end');
+
+        return self::$startTimes['end:'.$raw] ??= self::parseStartTime(trim($raw), 'HRIS_WORK_END');
     }
 
     /**

@@ -71,4 +71,14 @@ return [
     */
     'long_rest_from' => env('HRIS_LONG_REST_FROM', '2026-10-28'),
 
+    /*
+    | Overtime (docs/research/15). short_day: the shortest working day of a 6-day week (ISO
+    | weekday, 6 = Saturday); a holiday on it has its own pay table (UU 27/2026 Pasal 125(3)b).
+    | min_wage: the UMK/UMP; the overtime hourly wage is never below min_wage / 173 (0 = off).
+    | overtime_round_up: round paid minutes UP to this step, e.g. 30 (0 = pay by the minute).
+    */
+    'short_day' => env('HRIS_SHORT_DAY'),
+    'min_wage' => (int) env('HRIS_MIN_WAGE', 0),
+    'overtime_round_up' => (int) env('HRIS_OVERTIME_ROUND_UP', 0),
+
 ];

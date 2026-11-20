@@ -54,6 +54,7 @@ new #[Title('Employees')] class extends Component {
     public string $join_date = '';
     public string $end_date = '';
     public string $base_salary = '';
+    public string $fixed_allowance = '0';
     public string $ptkp_status = 'TK/0';
     public string $probation_end_date = '';
     public string $contract_end_date = '';
@@ -161,6 +162,7 @@ new #[Title('Employees')] class extends Component {
         $this->join_date = $e->join_date->toDateString();
         $this->end_date = (string) $e->end_date?->toDateString();
         $this->base_salary = (string) $e->base_salary;
+        $this->fixed_allowance = (string) $e->fixed_allowance;
         $this->ptkp_status = $e->ptkp_status;
         $this->probation_end_date = (string) $e->probation_end_date?->toDateString();
         $this->contract_end_date = (string) $e->contract_end_date?->toDateString();
@@ -231,6 +233,7 @@ new #[Title('Employees')] class extends Component {
             'join_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.today()->addYear()->toDateString(), $this->mustCoverAttendance('first'), $this->mustCoverLeave('first')],
             'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:join_date', $this->mustCoverAttendance('last'), $this->mustCoverLeave('last')],
             'base_salary' => ['required', 'integer', 'min:0', 'max:1000000000'],
+            'fixed_allowance' => ['required', 'integer', 'min:0', 'max:1000000000'],
             'ptkp_status' => ['required', Rule::in(Employee::PTKP)],
             'probation_end_date' => ['nullable', 'date_format:Y-m-d'],
             'contract_end_date' => ['nullable', 'date_format:Y-m-d'],
@@ -397,7 +400,7 @@ new #[Title('Employees')] class extends Component {
     #[Computed]
     public function deleting(): ?Employee
     {
-        return $this->deletingId ? Employee::withCount(['attendances', 'punches', 'leaveRequests'])->find($this->deletingId) : null;
+        return $this->deletingId ? Employee::withCount(['attendances', 'punches', 'leaveRequests', 'overtimeRequests'])->find($this->deletingId) : null;
     }
 
     /**
@@ -419,7 +422,8 @@ new #[Title('Employees')] class extends Component {
         }
 
         $deleted = DB::transaction(function () use ($employee) {
-            if (! $employee->attendances()->exists() && ! $employee->punches()->exists() && ! $employee->leaveRequests()->exists()) {
+            if (! $employee->attendances()->exists() && ! $employee->punches()->exists() && ! $employee->leaveRequests()->exists()
+                && ! $employee->overtimeRequests()->exists()) {
                 try {
                     // A nested transaction is a savepoint: if the delete fails, only the savepoint
                     // is rolled back. On PostgreSQL a failed statement would otherwise abort the
@@ -459,7 +463,7 @@ new #[Title('Employees')] class extends Component {
     {
         $this->reset([
             'editingId', 'employee_number', 'machine_pin', 'name', 'email', 'phone', 'department_id', 'position',
-            'employment_status', 'join_date', 'end_date', 'base_salary', 'ptkp_status', 'probation_end_date',
+            'employment_status', 'join_date', 'end_date', 'base_salary', 'fixed_allowance', 'ptkp_status', 'probation_end_date',
             'contract_end_date', 'gender', 'birth_date', 'nik', 'npwp', 'bpjs_kesehatan_no', 'bpjs_ketenagakerjaan_no',
             'bank_name', 'bank_account_number', 'bank_account_name',
         ]);
@@ -598,6 +602,7 @@ new #[Title('Employees')] class extends Component {
                 </flux:select>
                 <flux:input wire:model="position" label="Position" />
                 <flux:input wire:model="base_salary" type="number" min="0" step="1000" label="Base salary (Rp per month)" />
+                <flux:input wire:model="fixed_allowance" type="number" min="0" step="1000" label="Fixed allowance (Rp per month)" description="Tunjangan tetap: the same every month, not tied to attendance. Counts in the overtime hourly wage." />
                 <flux:select wire:model="ptkp_status" label="PTKP tax status" description="Status on 1 January; used for PPh 21">
                     @foreach (\App\Models\Employee::PTKP as $p)
                         <flux:select.option value="{{ $p }}">{{ $p }}</flux:select.option>
@@ -666,25 +671,25 @@ new #[Title('Employees')] class extends Component {
     {{-- Delete / deactivate confirmation --}}
     <flux:modal name="confirm-delete" class="min-w-[22rem] max-w-md">
         <div class="space-y-6">
-            @if (($this->deleting?->attendances_count + $this->deleting?->punches_count + $this->deleting?->leave_requests_count))
+            @if (($this->deleting?->attendances_count + $this->deleting?->punches_count + $this->deleting?->leave_requests_count + $this->deleting?->overtime_requests_count))
                 <div>
                     <flux:heading size="lg">Deactivate {{ $this->deleting->name }}?</flux:heading>
                     <flux:text class="mt-2">
-                        This employee has {{ $this->deleting->attendances_count }} attendance {{ \Illuminate\Support\Str::plural('record', $this->deleting->attendances_count) }}, {{ $this->deleting->punches_count }} {{ \Illuminate\Support\Str::plural('scan', $this->deleting->punches_count) }} and {{ $this->deleting->leave_requests_count }} leave {{ \Illuminate\Support\Str::plural('request', $this->deleting->leave_requests_count) }}, so they can't be deleted.
+                        This employee has {{ $this->deleting->attendances_count }} attendance {{ \Illuminate\Support\Str::plural('record', $this->deleting->attendances_count) }}, {{ $this->deleting->punches_count }} {{ \Illuminate\Support\Str::plural('scan', $this->deleting->punches_count) }}, {{ $this->deleting->leave_requests_count }} leave and {{ $this->deleting->overtime_requests_count }} overtime {{ \Illuminate\Support\Str::plural('request', $this->deleting->overtime_requests_count) }}, so they can't be deleted.
                         Today becomes their last working day, and their history is kept for payroll and audits.
                     </flux:text>
                 </div>
             @else
                 <div>
                     <flux:heading size="lg">Delete this employee?</flux:heading>
-                    <flux:text class="mt-2">They have no attendance or leave history, so the record is removed permanently.</flux:text>
+                    <flux:text class="mt-2">They have no attendance, leave or overtime history, so the record is removed permanently.</flux:text>
                 </div>
             @endif
             <div class="flex justify-end gap-2">
                 <flux:modal.close>
                     <flux:button variant="ghost">Cancel</flux:button>
                 </flux:modal.close>
-                <flux:button variant="danger" wire:click="delete">{{ ($this->deleting?->attendances_count + $this->deleting?->punches_count + $this->deleting?->leave_requests_count) ? 'Deactivate' : 'Delete' }}</flux:button>
+                <flux:button variant="danger" wire:click="delete">{{ ($this->deleting?->attendances_count + $this->deleting?->punches_count + $this->deleting?->leave_requests_count + $this->deleting?->overtime_requests_count) ? 'Deactivate' : 'Delete' }}</flux:button>
             </div>
         </div>
     </flux:modal>
