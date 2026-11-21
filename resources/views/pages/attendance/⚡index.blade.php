@@ -231,6 +231,22 @@ new #[Title('Attendance')] class extends Component {
      *
      * @return array<int, array{code: string, half: bool}>
      */
+    /**
+     * Approved overtime on the shown day, per person: paid hours as clocked (or the reason
+     * nothing is paid yet), for a badge in the list.
+     *
+     * @return array<int, array{paid: int, notes: list<string>}>
+     */
+    #[Computed]
+    public function overtimeOnDay(): array
+    {
+        $requests = \App\Models\OvertimeRequest::with('employee:id,base_salary,fixed_allowance')
+            ->where('status', \App\Models\OvertimeRequest::APPROVED)->where('date', $this->day->toDateString())->get();
+        $pay = app(\App\Services\OvertimeCalculator::class)->forRequests($requests);
+
+        return $requests->mapWithKeys(fn ($r) => [$r->employee_id => ['paid' => $pay[$r->id]['paid'], 'notes' => $pay[$r->id]['notes']]])->all();
+    }
+
     #[Computed]
     public function leaveOnDay(): array
     {
@@ -530,6 +546,9 @@ new #[Title('Attendance')] class extends Component {
                             @endif
                             @if (! $a->clock_out)
                                 <flux:badge size="sm" color="blue" inset="top bottom">{{ $this->isToday ? 'Working' : 'No clock out' }}</flux:badge>
+                            @endif
+                            @if ($ot = $this->overtimeOnDay[$a->employee_id] ?? null)
+                                <flux:badge size="sm" color="indigo" inset="top bottom" title="Approved overtime, paid as clocked">Overtime {{ rtrim(rtrim(number_format($ot['paid'] / 60, 2, '.', ''), '0'), '.') }} h</flux:badge>
                             @endif
                             @if ($a->punches->isNotEmpty())
                                 <flux:tooltip :content="'Scans: '.$a->punches->map(fn ($p) => $p->punched_at->format('H:i:s').($p->is_used ? '' : ' (not used)'))->join(', ')">

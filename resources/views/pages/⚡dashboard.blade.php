@@ -62,6 +62,7 @@ new #[Title('Dashboard')] class extends Component {
             'probation_total' => $probation()->count(),
             'incomplete' => Employee::incomplete()->count(),
             'leave_waiting' => LeaveRequest::where('status', LeaveRequest::PENDING)->count(),
+            'overtime_waiting' => \App\Models\OvertimeRequest::where('status', \App\Models\OvertimeRequest::PENDING)->count(),
             // Pasal 231(j), 243: 5 working days absent without written proof (after 2 summons) = resignation.
             'streaks' => app(AttendanceStats::class)->absentStreaks(3),
         ];
@@ -154,6 +155,11 @@ new #[Title('Dashboard')] class extends Component {
             @if ($a['leave_waiting'])
                 <a href="{{ route('leave.index') }}" wire:navigate class="mt-3 block rounded-lg bg-amber-50 p-3 text-sm text-amber-800 hover:bg-amber-100 dark:bg-amber-400/10 dark:text-amber-300">
                     <span class="font-semibold tabular-nums">{{ $a['leave_waiting'] }}</span> leave {{ \Illuminate\Support\Str::plural('request', $a['leave_waiting']) }} waiting for approval &rarr;
+                </a>
+            @endif
+            @if ($a['overtime_waiting'])
+                <a href="{{ route('overtime.index') }}" wire:navigate class="mt-3 block rounded-lg bg-amber-50 p-3 text-sm text-amber-800 hover:bg-amber-100 dark:bg-amber-400/10 dark:text-amber-300">
+                    <span class="font-semibold tabular-nums">{{ $a['overtime_waiting'] }}</span> overtime {{ \Illuminate\Support\Str::plural('request', $a['overtime_waiting']) }} waiting for approval &rarr;
                 </a>
             @endif
             @if ($a['streaks'])

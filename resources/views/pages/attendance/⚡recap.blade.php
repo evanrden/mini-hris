@@ -171,6 +171,7 @@ new #[Title('Monthly recap')] class extends Component {
                 <flux:table.column align="end" class="hidden lg:table-cell">Day off worked</flux:table.column>
                 <flux:table.column align="end" class="hidden lg:table-cell">No clock out</flux:table.column>
                 <flux:table.column align="end" class="hidden sm:table-cell">Hours</flux:table.column>
+                <flux:table.column align="end" class="hidden md:table-cell">Overtime (h)</flux:table.column>
                 <flux:table.column align="end">Rate</flux:table.column>
             </flux:table.columns>
             <flux:table.rows>
@@ -200,6 +201,7 @@ new #[Title('Monthly recap')] class extends Component {
                         <flux:table.cell align="end" class="hidden tabular-nums lg:table-cell">{{ $row['worked_off'] }}</flux:table.cell>
                         <flux:table.cell align="end" class="hidden tabular-nums lg:table-cell">{{ $row['no_clock_out'] }}</flux:table.cell>
                         <flux:table.cell align="end" class="hidden tabular-nums sm:table-cell">{{ number_format($row['hours'], 1) }}</flux:table.cell>
+                        <flux:table.cell align="end" class="hidden tabular-nums md:table-cell {{ $row['overtime'] > 0 ? 'text-blue-600 dark:text-blue-400' : 'text-zinc-400' }}">{{ $row['overtime'] > 0 ? number_format($row['overtime'], 1) : '–' }}</flux:table.cell>
                         <flux:table.cell align="end" class="tabular-nums">{{ $row['rate'] === null ? '–' : $row['rate'].'%' }}</flux:table.cell>
                     </flux:table.row>
                 @empty

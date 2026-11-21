@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Attendance;
 use App\Models\AttendancePunch;
 use App\Models\Employee;
+use App\Models\OvertimeRequest;
 use App\Support\PunchPairing;
 use App\Support\WorkTime;
 use Carbon\CarbonImmutable;
@@ -117,7 +118,7 @@ class AttendanceSpreadsheet
         foreach (array_keys($days) as $i) {
             $widths[4 + $i] = 4.0;
         }
-        foreach (range(4 + count($days), 15 + count($days)) as $column) {
+        foreach (range(4 + count($days), 16 + count($days)) as $column) {
             $widths[$column] = 11.0;
         }
 
@@ -128,7 +129,7 @@ class AttendanceSpreadsheet
 
             $writer->addRow($this->headerRow([
                 'Employee number', 'Name', 'Department', ...array_map('strval', $days),
-                'Work days', 'Present (H)', 'Late (T)', 'Late (min)', 'Absent (A)', 'Leave (C)', 'Sick (S)', 'Permission (I)', 'Day off worked (L)', 'No clock out', 'Hours', 'Rate %',
+                'Work days', 'Present (H)', 'Late (T)', 'Late (min)', 'Absent (A)', 'Leave (C)', 'Sick (S)', 'Permission (I)', 'Day off worked (L)', 'No clock out', 'Hours', 'Overtime (h)', 'Rate %',
             ]));
 
             foreach ($recap['rows'] as $r) {
@@ -148,6 +149,7 @@ class AttendanceSpreadsheet
                     Cell::fromValue($r['worked_off']),
                     Cell::fromValue($r['no_clock_out']),
                     Cell::fromValue($r['hours']),
+                    Cell::fromValue($r['overtime']),
                     Cell::fromValue($r['rate'] ?? ''),
                 ]));
             }
@@ -272,6 +274,63 @@ class AttendanceSpreadsheet
         }
 
         return $result;
+    }
+
+    /**
+     * The month's approved overtime, one row per request: what was planned, clocked and paid,
+     * the rate hours per band and the pay (PP 36/2021 Pasal 53(2): pay is itemised), then the
+     * totals per employee.
+     *
+     * @param  array{month: CarbonImmutable, lines: list<array{request: OvertimeRequest, pay: array<string, mixed>}>,
+     *     employees: list<array{employee: Employee, requests: int, paid: int, units: float, amount: int, unpaid: int}>,
+     *     totals: array{requests: int, paid: int, units: float, amount: int, unpaid: int}}  $report
+     */
+    public function exportOvertime(array $report): string
+    {
+        $widths = [1 => 14.0, 2 => 28.0, 3 => 22.0, 4 => 12.0, 5 => 30.0, 6 => 13.0, 7 => 10.0, 8 => 10.0, 9 => 10.0, 10 => 26.0, 11 => 11.0, 12 => 12.0, 13 => 15.0, 14 => 22.0, 15 => 24.0];
+        $h = fn (int $minutes) => round($minutes / 60, 2);
+
+        return $this->writeXlsx(function (XlsxWriter $writer) use ($report, $h) {
+            $writer->addRow(Row::fromValuesWithStyle(['Overtime '.$report['month']->translatedFormat('F Y').' (approved)'], new Style(fontBold: true)));
+            $writer->addRow($this->headerRow(['Employee number', 'Name', 'Department', 'Date', 'Day', 'Planned', 'Planned (h)', 'Clocked (h)',
+                'Paid (h)', 'Bands', 'Rate hours', 'Hourly wage', 'Pay (Rp)', 'Approved by', 'Note']));
+
+            foreach ($report['lines'] as ['request' => $r, 'pay' => $p]) {
+                $bands = implode(' + ', array_map(fn (array $b) => round($b['minutes'] / 60, 2).' h x '.$b['multiplier'], $p['bands']));
+                $writer->addRow(new Row([
+                    $this->safeText($r->employee->employee_number),
+                    $this->safeText($r->employee->name),
+                    $this->safeText($r->employee->department?->name),
+                    new StringCell($r->date->toDateString(), null),
+                    $this->safeText($p['day']['label']),
+                    new StringCell($r->start_time.'-'.$r->end_time.($r->break_minutes ? " (break {$r->break_minutes} min)" : ''), null),
+                    Cell::fromValue($h($p['planned'])),
+                    $p['actual'] === null ? new StringCell('', null) : Cell::fromValue($h($p['actual'])),
+                    Cell::fromValue($h($p['paid'])),
+                    new StringCell($bands, null),
+                    Cell::fromValue(round($p['units'], 2)),
+                    Cell::fromValue(round($p['hourly'], 2)),
+                    Cell::fromValue($p['amount']),
+                    $this->safeText($r->decider?->name),
+                    $this->safeText(implode(', ', $p['notes'])),
+                ]));
+            }
+
+            $writer->addRow(new Row([]));
+            $writer->addRow($this->headerRow(['Employee number', 'Name', 'Requests', 'Paid (h)', 'Rate hours', 'Pay (Rp)']));
+            foreach ($report['employees'] as $e) {
+                $writer->addRow(new Row([
+                    $this->safeText($e['employee']->employee_number), $this->safeText($e['employee']->name),
+                    Cell::fromValue($e['requests']), Cell::fromValue($h($e['paid'])), Cell::fromValue(round($e['units'], 2)), Cell::fromValue($e['amount']),
+                ]));
+            }
+            $t = $report['totals'];
+            $writer->addRow(Row::fromValuesWithStyle(['Total', '', $t['requests'], $h($t['paid']), round($t['units'], 2), $t['amount']], new Style(fontBold: true)));
+
+            $writer->addRow(new Row([]));
+            $writer->addRow(Row::fromValues(['Paid = approved or clocked time, whichever is less, minus the break. Hourly wage = (basic salary + fixed allowance) / 173 (UU 27/2026 Pasal 116(3)). '
+                .'Working days: 1st hour x1.5, then x2. Rest days and holidays: Pasal 125 tables. Overtime is taxed with PPh 21 and is not part of the BPJS wage base.']));
+        }, $widths);
     }
 
     /**

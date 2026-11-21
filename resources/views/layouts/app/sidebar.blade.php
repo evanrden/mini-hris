@@ -36,6 +36,9 @@
                     <flux:sidebar.item icon="sun" :href="route('leave.index')" :current="request()->routeIs('leave.*')" wire:navigate :badge="\Illuminate\Support\Facades\Gate::allows('manage-hr') ? (\App\Models\LeaveRequest::where('status', 'pending')->count() ?: null) : null">
                         {{ __('Leave') }}
                     </flux:sidebar.item>
+                    <flux:sidebar.item icon="moon" :href="route('overtime.index')" :current="request()->routeIs('overtime.*')" wire:navigate :badge="\Illuminate\Support\Facades\Gate::allows('manage-hr') ? (\App\Models\OvertimeRequest::where('status', 'pending')->count() ?: null) : null">
+                        {{ __('Overtime') }}
+                    </flux:sidebar.item>
                     <flux:sidebar.item icon="calendar-days" :href="route('holidays.index')" :current="request()->routeIs('holidays.*')" wire:navigate>
                         {{ __('Holidays') }}
                     </flux:sidebar.item>

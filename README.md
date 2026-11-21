@@ -2,7 +2,7 @@
 
 An HR system for Indonesian companies, built with Laravel 13, Livewire 4 and PostgreSQL. It covers
 employee records, daily attendance, imports straight from fingerprint machines, the national
-holiday calendar and the monthly attendance recap that payroll works from.
+holiday calendar, leave, overtime and the monthly attendance recap that payroll works from.
 
 I built it as a portfolio project while applying for HRIS developer roles. The scope follows
 research into nine Indonesian HRIS products (Talenta, CATAPA, Gadjian, LinovHR and others) and
@@ -34,9 +34,29 @@ the 2026 labour and tax rules. That research is in [`docs/research`](docs/resear
 - Companies that work through cuti bersama can say so (`HRIS_CUTI_BERSAMA_OFF=false`).
 - HR can add company days off, like the company anniversary.
 
+**Leave (cuti, izin, sakit)**
+- The 15 leave types of UU 27/2026 with their limits: annual leave, long rest every 5 years,
+  sick leave, menstrual, maternity (3 months, plus 3 with a doctor's letter), paternity, wedding,
+  bereavement and the rest. Types are filtered by gender.
+- The balance is a ledger: 12 days on each work anniversary, taken from the grant that expires
+  first, so the unused days on any date are exact for the payout when someone leaves (Pasal 232(4)).
+  Taking long rest forfeits that year's annual leave (Pasal 118(4)).
+- HR sees the working days, the balance before and after, and every legal problem before saving.
+- Doctor's letters are stored privately and only HR can open them.
+
+**Overtime (lembur)**
+- Pay by UU 27/2026: (basic + fixed allowance) ÷ 173, 1.5× then 2× on working days, and the
+  Pasal 125 tables for rest days and holidays (5- and 6-day weeks, the shortest day).
+- Paid time is the approved time or the clocked time, whichever is less, by the minute.
+- Checks the limits (4 h a day, 18 h a week), the employee's agreement (Pasal 116(1)), interns
+  and leave days; warns when a meal is owed (4 h or more).
+- A month report with an Excel export that shows each request's bands, rate hours and pay.
+
 **Monthly recap (rekap absensi)**
-- One row per employee: working days, present, times late and minutes, absent, hours, rate.
-- A 1–31 day grid with the usual codes: H present, T late, A absent, L worked on a day off.
+- One row per employee: working days, present, times late and minutes, absent, leave, sick,
+  permission, hours, overtime and the attendance rate.
+- A 1–31 day grid with the usual codes: H present, T late, A absent, C leave, S sick, I permission,
+  L worked on a day off, and ½C / ½A for half days of leave.
 - Exports to Excel in the same layout. A month for 1,000 people takes about 0.25 s and 5 queries.
 
 **Fingerprint machine import**
@@ -54,8 +74,8 @@ the 2026 labour and tax rules. That research is in [`docs/research`](docs/resear
 - Exports never contain spreadsheet formulas, so a name like `=HYPERLINK(...)` stays plain text.
 
 **Roles**
-- Admin, HR and a read-only viewer. Viewers never see salaries, NIK or bank numbers (personal
-  data under UU PDP 27/2022).
+- Admin, HR and a read-only viewer. Viewers never see salaries, overtime pay, NIK, bank numbers,
+  leave reasons or doctor's letters (personal data under UU PDP 27/2022).
 - Every action that changes data is checked on the server, not only by hiding a button.
 
 | Monthly recap | Holiday calendar |
@@ -69,10 +89,13 @@ the 2026 labour and tax rules. That research is in [`docs/research`](docs/resear
 ```
 Livewire pages (resources/views/pages)
     -> services (app/Services)       MonthlyRecap, AttendanceStats, AttendanceSpreadsheet,
-                                     ScanLogImport, AttendanceClock, HolidayCalendar
-    -> rules (app/Support)           WorkTime (late, hours, working days), PunchPairing,
-                                     EmploymentRules (UU 27/2026), IndonesianId (NIK)
-    -> Eloquent models (app/Models)  Employee, Department, Attendance, AttendancePunch, Holiday, User
+                                     ScanLogImport, AttendanceClock, HolidayCalendar,
+                                     LeaveService, LeaveBalances, LeaveCalendar,
+                                     OvertimeService, OvertimeCalculator, OvertimeReport
+    -> rules (app/Support)           WorkTime (late, hours, working days), OvertimeRules,
+                                     PunchPairing, EmploymentRules (UU 27/2026), IndonesianId (NIK)
+    -> Eloquent models (app/Models)  Employee, Department, Attendance, AttendancePunch, Holiday,
+                                     LeaveType, LeaveRequest, LeaveBalanceEntry, OvertimeRequest, User
     -> PostgreSQL                    (SQLite works too, for a quick try and the fast test run)
 ```
 
@@ -88,8 +111,13 @@ A few decisions worth knowing about:
 - Livewire properties that must not change from the browser are `#[Locked]`; sort columns are an
   allow-list.
 
-Checks: 295 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
-Actions runs every test on both SQLite and PostgreSQL.
+- **Leave and overtime are worked out, not typed in.** Approved leave comes from one place
+  (`LeaveCalendar`), so the attendance page, the dashboard and the recap agree; overtime pay is
+  calculated from the attendance when it's needed, so a late import of the scans is included.
+
+Checks: 400 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
+Actions runs every test on both SQLite and PostgreSQL. The legal rules each have tests with
+worked examples, and the tests were checked by planting bugs to make sure they fail.
 
 ## Running it locally
 
@@ -135,8 +163,17 @@ HRIS_LATE_TOLERANCE=0
 HRIS_WORK_DAYS=1,2,3,4,5
 HRIS_MIN_WORK_MINUTES=60
 HRIS_CUTI_BERSAMA_OFF=true
+HRIS_ANNUAL_LEAVE_DAYS=12
+HRIS_LEAVE_EXPIRY_MONTHS=12
+HRIS_SHORT_DAY=            # 6-day weeks: the shortest working day (6 = Saturday)
+HRIS_MIN_WAGE=0            # overtime hourly wage never below this / 173 (0 = off)
+HRIS_OVERTIME_ROUND_UP=0   # round paid overtime minutes up to this step (0 = by the minute)
 HRIS_DEMO=false
 ```
+
+Annual leave is given on work anniversaries by `php artisan hris:grant-leave`, scheduled daily.
+On a server, run the scheduler (`* * * * * php artisan schedule:run`); without it, the leave page
+catches up once a day.
 
 Each September the government publishes next year's holidays. Add them to
 `database/seeders/HolidaySeeder.php` and run `php artisan db:seed --class=HolidaySeeder`.
@@ -146,11 +183,10 @@ tests on PostgreSQL.
 
 ## What's next
 
-- Leave requests (cuti, izin, sakit) with approval, shown in the recap
-- Overtime by the legal formula (wage / 173)
 - A payslip with PPh 21 (TER and the December recalculation) and BPJS, using the 2026 rates
 - Time zones per site (WIB, WITA, WIT) for estates outside Jakarta
 - Indonesian language
+- Employee logins (ESS), so employees request leave and agree to overtime themselves
 
 ## License
 

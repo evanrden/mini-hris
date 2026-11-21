@@ -28,13 +28,13 @@ use Illuminate\Support\Facades\DB;
  *
  * @phpstan-type RecapRow array{employee: Employee, codes: array<int, string>, work_days: int, present: int|float,
  *     late_count: int, late_minutes: int, absent: int|float, leave: int|float, sick: int|float, permit: int|float, worked_off: int,
- *     no_clock_out: int, hours: float, rate: ?int}
+ *     no_clock_out: int, hours: float, overtime: float, rate: ?int}
  */
 class MonthlyRecap
 {
     /**
      * @return array{month: CarbonImmutable, until: ?CarbonImmutable, days: list<array{day: int, date: string, working: bool, counted: bool}>,
-     *     rows: list<RecapRow>, totals: array{work_days: int|float, present: int|float, late_count: int|float, late_minutes: int|float, absent: int|float, leave: int|float, sick: int|float, permit: int|float, rate: ?int}}
+     *     rows: list<RecapRow>, totals: array{work_days: int|float, present: int|float, late_count: int|float, late_minutes: int|float, absent: int|float, leave: int|float, sick: int|float, permit: int|float, overtime: float, rate: ?int}}
      */
     public function forMonth(CarbonImmutable $month, ?int $departmentId = null, string $search = ''): array
     {
@@ -75,6 +75,8 @@ class MonthlyRecap
             });
 
         $leave = app(LeaveCalendar::class)->days($employees->pluck('id')->all(), $start->toDateString(), $end->toDateString());
+        // Approved overtime, paid as clocked (OvertimeCalculator), up to the last counted day.
+        $overtime = $until ? app(OvertimeReport::class)->paidMinutes($employees->pluck('id')->map(fn ($id) => (int) $id)->values()->all(), $start->toDateString(), $until->toDateString()) : [];
 
         // The day's rules (working day, start time, tolerance) once per date, not per row.
         $rules = [];
@@ -153,6 +155,7 @@ class MonthlyRecap
             }
 
             $row['hours'] = round($row['hours'], 1);
+            $row['overtime'] = round(($overtime[$e->id] ?? 0) / 60, 1);
             foreach (['present', 'absent', 'leave', 'sick', 'permit'] as $key) {
                 $row[$key] = self::whole((float) $row[$key]);   // half days of leave make .5
             }
@@ -179,6 +182,7 @@ class MonthlyRecap
                 'leave' => $sum('leave'),
                 'sick' => $sum('sick'),
                 'permit' => $sum('permit'),
+                'overtime' => round((float) array_sum(array_column($rows, 'overtime')), 1),
                 'rate' => $expected > 0 ? (int) round(min($sum('present'), $expected) / $expected * 100) : null,
             ],
         ];

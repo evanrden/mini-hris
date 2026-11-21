@@ -99,7 +99,7 @@ class MonthlyRecapTest extends TestCase
         $this->assertSame([2, 2], [$dodi['work_days'], $dodi['absent']]);
 
         $this->assertSame(['work_days' => 17, 'present' => 8, 'late_count' => 1, 'late_minutes' => 15, 'absent' => 9,
-            'leave' => 0, 'sick' => 0, 'permit' => 0, 'rate' => 47], $r['totals']);
+            'leave' => 0, 'sick' => 0, 'permit' => 0, 'overtime' => 0.0, 'rate' => 47], $r['totals']);
     }
 
     public function test_daily_codes(): void

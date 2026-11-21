@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\AttendanceSpreadsheet;
 use App\Services\MonthlyRecap;
+use App\Services\OvertimeReport;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -72,6 +73,18 @@ class AttendanceExportController extends Controller
         $data = $recap->forMonth(CarbonImmutable::parse($month.'-01'), is_string($department) && ctype_digit($department) ? (int) $department : null);
 
         return response()->download($sheet->exportRecap($data), "attendance-recap-{$month}.xlsx")->deleteFileAfterSend();
+    }
+
+    /** Approved overtime of a month with hours, rate hours and pay: ?month=YYYY-MM. HR and admin only (pay). */
+    public function overtime(Request $request, AttendanceSpreadsheet $sheet, OvertimeReport $report): BinaryFileResponse|RedirectResponse
+    {
+        $month = (string) $request->query('month', today()->format('Y-m'));
+        if (! preg_match('/^(\d{4})-(\d{2})$/', $month, $m) || ! checkdate((int) $m[2], 1, (int) $m[1]) || (int) $m[1] < 2000 || (int) $m[1] > 2100) {
+            return redirect()->route('overtime.index', ['tab' => 'report'])->with('export_error', 'Choose a month like 2026-11.');
+        }
+
+        return response()->download($sheet->exportOvertime($report->forMonth(CarbonImmutable::parse($month.'-01'))), "overtime-{$month}.xlsx")
+            ->deleteFileAfterSend();
     }
 
     public function template(AttendanceSpreadsheet $sheet): BinaryFileResponse
