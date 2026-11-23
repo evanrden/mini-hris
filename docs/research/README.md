@@ -14,6 +14,10 @@ Later topic reports:
 - `12`: payroll rules check (2026 rates, TER tables);
 - `14`, with `14b` and `14c`: leave. This covers the rules checked against UU 27/2026, UU KIA and PP 35/36; how seven HRIS products do leave; and the design for Mini HRIS.
 - `15`, with `15b` and `15c`: overtime (lembur). This covers UU 27/2026 Pasal 115-117 and 125 with PP 35/2021; how five HRIS products do overtime; the open legal questions; and the design for Mini HRIS.
+- `16`, with `16b` and `16c`: payroll and payslips. This covers PP 36/2021 (payslips, deductions,
+  late pay), UU 27/2026 Ps 135, 149 and 150, PMK 168/2023 (PPh 21 for joiners, leavers and women),
+  PP 68/2009 (leave payout), BPJS rounding and interns, the Coretax files, how five HRIS products
+  run payroll, and the design for Mini HRIS.
 
 Numbers marked unverified in the source reports need checking against the regulation PDF before they go into code. The TER tables need this most, because they were copied from a poor scan.
 
