@@ -1,0 +1,184 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\Role;
+use App\Models\Employee;
+use App\Models\PayrollItem;
+use App\Models\PayrollRun;
+use App\Models\User;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * A month's payroll run (docs/research/16 §8):
+ *   draft  -> calculated as often as needed; attendance, leave and overtime changes flow in;
+ *   locked -> calculated one last time and frozen; payslips are final;
+ *   paid   -> the money went out. Never unlocked: a mistake is fixed in the next month.
+ * Only an admin can unlock a locked run, with a reason, and only while no later month of the
+ * same year is locked (its yearly tax used this month's numbers).
+ */
+class PayrollService
+{
+    public function __construct(private PayrollCalculator $calculator) {}
+
+    public function runFor(CarbonImmutable $month): PayrollRun
+    {
+        return PayrollRun::firstOrCreate(['month' => $month->startOfMonth()->toDateString()], ['status' => PayrollRun::DRAFT]);
+    }
+
+    /** (Re)calculate every payslip of a draft run. */
+    public function calculate(CarbonImmutable $month, User $by): PayrollRun
+    {
+        return DB::transaction(function () use ($month, $by) {
+            $run = $this->runFor($month);
+            $run = PayrollRun::whereKey($run->id)->lockForUpdate()->firstOrFail();
+            $this->mustBeDraft($run, 'recalculated');
+
+            $results = $this->calculator->forMonth($run->month);
+            $run->payslips()->delete();   // lines go with them (cascade)
+            foreach ($results as $employeeId => $result) {
+                $payslip = $run->payslips()->create(['employee_id' => $employeeId] + $result['payslip']);
+                foreach ($result['lines'] as $i => $line) {
+                    $payslip->lines()->create($line + ['position' => $i]);
+                }
+            }
+
+            $run->calculated_by = $by->id;
+            $run->calculated_at = now();
+            $run->log($by, 'Calculated', count($results).' '.str('payslip')->plural(count($results)));
+            $run->save();
+
+            return $run;
+        });
+    }
+
+    /** Calculate one last time and freeze the payslips. Earlier months of the year go first. */
+    public function lock(PayrollRun $run, User $by): PayrollRun
+    {
+        $this->mustBeDraft($run, 'locked');
+        $earlier = PayrollRun::where('status', PayrollRun::DRAFT)
+            ->whereBetween('month', [$run->month->startOfYear()->toDateString(), $run->month->subMonth()->toDateString()])
+            ->orderBy('month')->first();
+        if ($earlier) {
+            throw ValidationException::withMessages(['run' => "Lock {$earlier->month->format('F Y')} first: this month's yearly tax uses its numbers."]);
+        }
+
+        return DB::transaction(function () use ($run, $by) {
+            $run = $this->calculate($run->month, $by);
+            $run->status = PayrollRun::LOCKED;
+            $run->locked_by = $by->id;
+            $run->locked_at = now();
+            $run->log($by, 'Locked');
+            $run->save();
+
+            return $run;
+        });
+    }
+
+    public function unlock(PayrollRun $run, User $by, string $reason): PayrollRun
+    {
+        if ($by->role !== Role::Admin) {
+            throw ValidationException::withMessages(['run' => 'Only an admin can unlock a payroll run.']);
+        }
+        if (! $run->isLocked()) {
+            throw ValidationException::withMessages(['run' => $run->isPaid()
+                ? 'This run is paid and can no longer be unlocked. Fix a mistake with an item in the next month.'
+                : 'This run is not locked.']);
+        }
+        $reason = trim($reason);
+        if (mb_strlen($reason) < 5) {
+            throw ValidationException::withMessages(['reason' => 'Give the reason for unlocking (at least 5 characters).']);
+        }
+        $later = PayrollRun::where('status', '!=', PayrollRun::DRAFT)
+            ->whereBetween('month', [$run->month->addMonth()->toDateString(), $run->month->endOfYear()->toDateString()])
+            ->orderBy('month')->first();
+        if ($later) {
+            throw ValidationException::withMessages(['run' => "{$later->month->format('F Y')} is {$later->statusLabel()} and its yearly tax used this month. Unlock that first."]);
+        }
+
+        $run->status = PayrollRun::DRAFT;
+        $run->locked_by = null;
+        $run->locked_at = null;
+        $run->log($by, 'Unlocked', mb_substr($reason, 0, 300));
+        $run->save();
+
+        return $run;
+    }
+
+    public function markPaid(PayrollRun $run, User $by, string $payDate): PayrollRun
+    {
+        if (! $run->isLocked()) {
+            throw ValidationException::withMessages(['run' => 'Lock the run before marking it paid.']);
+        }
+        $date = CarbonImmutable::parse($payDate);
+        $run->status = PayrollRun::PAID;
+        $run->pay_date = $date->toDateString();
+        $run->paid_by = $by->id;
+        $run->paid_at = now();
+        $run->log($by, 'Marked paid', 'Pay date '.$date->format('j M Y'));
+        $run->save();
+
+        return $run;
+    }
+
+    /**
+     * Add a one-off item (THR, bonus, other income, a Pasal 63 deduction, or "don't deduct the
+     * absent days") for a person and month whose run is still open.
+     *
+     * @param  array{employee_id: int, type: string, amount?: int, deduction_kind?: ?string, note: string}  $data
+     */
+    public function addItem(CarbonImmutable $month, array $data, User $by): PayrollItem
+    {
+        $month = $month->startOfMonth();
+        $run = PayrollRun::where('month', $month->toDateString())->first();
+        if ($run && ! $run->isDraft()) {
+            throw ValidationException::withMessages(['item' => "{$month->format('F Y')} is {$run->statusLabel()}: add it to the next month instead."]);
+        }
+        $type = $data['type'];
+        if (! isset(PayrollItem::TYPES[$type])) {
+            throw ValidationException::withMessages(['type' => 'Choose what kind of item this is.']);
+        }
+        $employee = Employee::whereKey((int) $data['employee_id'])->firstOrFail();
+        if ($employee->join_date->gt($month->endOfMonth()) || ($employee->end_date && $employee->end_date->lt($month))) {
+            throw ValidationException::withMessages(['employee_id' => "{$employee->name} isn't employed in {$month->format('F Y')}."]);
+        }
+        $amount = $type === 'waive_absence' ? 0 : (int) ($data['amount'] ?? 0);
+        if ($type !== 'waive_absence' && $amount <= 0) {
+            throw ValidationException::withMessages(['amount' => 'Enter an amount above 0.']);
+        }
+        $kind = $type === 'deduction' ? ($data['deduction_kind'] ?? null) : null;
+        if ($type === 'deduction' && ! isset(PayrollItem::DEDUCTION_KINDS[(string) $kind])) {
+            throw ValidationException::withMessages(['deduction_kind' => 'Only the deductions PP 36/2021 Pasal 63 allows: choose one.']);
+        }
+        $note = trim($data['note']);
+        if (mb_strlen($note) < 3) {
+            throw ValidationException::withMessages(['note' => $type === 'deduction'
+                ? 'Write what it is for, and for rent or a loan the written agreement (PP 36/2021 Pasal 63(3)).'
+                : 'Write what it is for.']);
+        }
+        if ($type === 'waive_absence' && PayrollItem::where('employee_id', $employee->id)->where('month', $month->toDateString())->where('type', 'waive_absence')->exists()) {
+            throw ValidationException::withMessages(['type' => 'Absent days are already not deducted for this person this month.']);
+        }
+
+        return PayrollItem::create(['employee_id' => $employee->id, 'month' => $month->toDateString(), 'type' => $type,
+            'deduction_kind' => $kind, 'amount' => $amount, 'note' => mb_substr($note, 0, 300), 'created_by' => $by->id]);
+    }
+
+    public function removeItem(PayrollItem $item): void
+    {
+        $run = PayrollRun::where('month', $item->month->toDateString())->first();
+        if ($run && ! $run->isDraft()) {
+            throw ValidationException::withMessages(['item' => "{$item->month->format('F Y')} is {$run->statusLabel()}: the item is on a final payslip."]);
+        }
+        $item->delete();
+    }
+
+    private function mustBeDraft(PayrollRun $run, string $what): void
+    {
+        if (! $run->isDraft()) {
+            throw ValidationException::withMessages(['run' => "{$run->month->format('F Y')} is {$run->statusLabel()} and can't be {$what}."]);
+        }
+    }
+}

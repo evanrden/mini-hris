@@ -38,6 +38,7 @@ use Illuminate\Support\Facades\Date;
  * @property int $base_salary
  * @property int $fixed_allowance tunjangan tetap per month: in the overtime hourly wage (and the payslip)
  * @property string $ptkp_status
+ * @property bool $husband_no_income a married woman showed the kecamatan letter (PMK 168/2023 Pasal 9(3))
  * @property string|null $gender
  * @property CarbonImmutable|null $birth_date
  * @property string|null $nik
@@ -53,7 +54,7 @@ use Illuminate\Support\Facades\Date;
  */
 #[Fillable([
     'employee_number', 'machine_pin', 'name', 'email', 'phone', 'department_id', 'position',
-    'employment_status', 'join_date', 'end_date', 'base_salary', 'fixed_allowance', 'ptkp_status',
+    'employment_status', 'join_date', 'end_date', 'base_salary', 'fixed_allowance', 'ptkp_status', 'husband_no_income',
     'gender', 'birth_date', 'nik', 'npwp', 'bpjs_kesehatan_no', 'bpjs_ketenagakerjaan_no',
     'bank_name', 'bank_account_number', 'bank_account_name', 'probation_end_date', 'contract_end_date',
 ])]
@@ -107,6 +108,7 @@ class Employee extends Model
         return [
             'base_salary' => 'integer',
             'fixed_allowance' => 'integer',
+            'husband_no_income' => 'boolean',
             'npwp' => 'encrypted',
             'bpjs_kesehatan_no' => 'encrypted',
             'bpjs_ketenagakerjaan_no' => 'encrypted',
@@ -174,6 +176,12 @@ class Employee extends Model
     public function leaveRequests(): HasMany
     {
         return $this->hasMany(LeaveRequest::class);
+    }
+
+    /** @return HasMany<Payslip, $this> payslips are never deleted (UU 27/2026 Pasal 152) */
+    public function payslips(): HasMany
+    {
+        return $this->hasMany(Payslip::class);
     }
 
     /** @return HasMany<OvertimeRequest, $this> */

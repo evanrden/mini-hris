@@ -84,7 +84,7 @@ Permenaker 5/2021 Ps 45; BPJS Kesehatan Perdir 67/2021 (rounding).
 - Who bears the tax is set in the contract (PP 36 Ps 68(2)). Gross-up works in TER months
   (DJP example: 10,000,000 K/0 → 230,179), but nothing gives a December formula. (law/official)
 - DTP 2026 (PMK 105/2025) covers five sectors only (footwear, textiles, furniture, leather,
-  tourism) and wages up to 10M. Off unless the company is in one of them. (law)
+  tourism) and wages up to 10M. Not built: a plantation or office company isn't covered. (law + ours)
 
 ## 6. How the products run payroll (16b)
 
@@ -139,9 +139,34 @@ with a reason, never a paid one; mistakes after payment are fixed by a line in t
 **Outputs**: payslip page and PDF; payroll summary Excel; bank transfer CSV (generic: account,
 name, amount, note); BPJS contribution report; Coretax BPMP Excel in the official column order.
 
-**Not in this version**: gross-up, previous-employer income, expat annualisation, a separate THR
-run, loans with instalments, a separate payroll cut-off (e.g. 21st-20th), the BPA1 file, email
+**Not in this version**: severance (uang pesangon and penghargaan masa kerja, UU 27 Ps 232(2)-(3):
+the amounts depend on the reason for leaving), gross-up, previous-employer income, expat
+annualisation, DTP, a separate
+THR run, loans with instalments, a separate payroll cut-off (e.g. 21st-20th), the BPA1 file, email
 delivery and employee logins.
+
+## 10. Decisions approved (23 Nov 2026)
+
+1. Pay period = the calendar month, with that month's attendance.
+2. Joiners and leavers: paid for the working days employed; BPJS for the whole month.
+3. Absent days and unpaid leave: (basic + fixed) ÷ 21 a day (÷ 25 for a 6-day week); HR can
+   waive the absent days for a person in a month ("Don't deduct absent days", with a reason).
+4. The employee bears the tax (gross method).
+5. Draft → Locked → Paid. Locking recalculates first. Months lock in order and unlock in reverse
+   (a later month's yearly tax uses the earlier ones). Only an admin unlocks, with a reason;
+   never after Paid.
+6. THR and bonuses are one-off items in a normal month.
+7. Files: payslip PDF, payroll summary, bank transfer CSV, BPJS report, Coretax BPMP.
+
+Smaller choices made while building:
+- Money is rounded to the rupiah (half-up); tax is rounded down, as in the PMK 168 examples.
+- PP 36 Pasal 63 deductions come off after tax and are capped at 50% of the pay after day cuts;
+  the part over the cap is not deducted and the payslip says so.
+- Long sickness counts from the start of an unbroken run of sick-leave requests (only days off
+  between them); a working day back at work starts the count again.
+- Interns' tax is on the cash they receive (allowance after day cuts); their BPJS is on
+  HRIS_MIN_WAGE when it is set, otherwise on the allowance with a warning.
+- Only annual leave is paid out on exit (Pasal 232(4) says "cuti tahunan"), not long rest.
 
 ## 9. Worked examples for the tests
 
@@ -150,7 +175,7 @@ delivery and employee logins.
 | TK/0, basic 8,000,000 + fixed 1,000,000, November 2026, JKK 0.24% | tax gross 9,408,600; TER A 1.75%; PPh 21 164,650; employee BPJS 360,000; net 8,475,350 |
 | Same person, joined 1 Jul 2026, December | annual tax 0; refund 823,250; net 9,463,250 |
 | K/1, 15,000,000, leaves 30 Sep 2026 | PKP 68,862,000; tax 4,329,300; September refund 3,139,980 |
-| Same, 5 unused leave days | payout 3,571,428 (÷ 21); final tax 0 |
+| Same, 5 unused leave days | payout 3,571,429 (÷ 21, rounded to the rupiah like overtime pay); final tax 0 |
 | PMK 168 Tuan B, joined 1 Sep 2024, TK/0, 15,500,000, pension 100,000 | December refund 2,975,000 |
 | BPJS Kesehatan at the Jakarta 2026 floor 5,729,876 | 286,494 |
 

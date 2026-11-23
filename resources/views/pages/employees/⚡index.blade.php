@@ -400,7 +400,7 @@ new #[Title('Employees')] class extends Component {
     #[Computed]
     public function deleting(): ?Employee
     {
-        return $this->deletingId ? Employee::withCount(['attendances', 'punches', 'leaveRequests', 'overtimeRequests'])->find($this->deletingId) : null;
+        return $this->deletingId ? Employee::withCount(['attendances', 'punches', 'leaveRequests', 'overtimeRequests', 'payslips'])->find($this->deletingId) : null;
     }
 
     /**
@@ -423,7 +423,7 @@ new #[Title('Employees')] class extends Component {
 
         $deleted = DB::transaction(function () use ($employee) {
             if (! $employee->attendances()->exists() && ! $employee->punches()->exists() && ! $employee->leaveRequests()->exists()
-                && ! $employee->overtimeRequests()->exists()) {
+                && ! $employee->overtimeRequests()->exists() && ! $employee->payslips()->exists()) {
                 try {
                     // A nested transaction is a savepoint: if the delete fails, only the savepoint
                     // is rolled back. On PostgreSQL a failed statement would otherwise abort the
@@ -671,11 +671,12 @@ new #[Title('Employees')] class extends Component {
     {{-- Delete / deactivate confirmation --}}
     <flux:modal name="confirm-delete" class="min-w-[22rem] max-w-md">
         <div class="space-y-6">
-            @if (($this->deleting?->attendances_count + $this->deleting?->punches_count + $this->deleting?->leave_requests_count + $this->deleting?->overtime_requests_count))
+            @if (($this->deleting?->attendances_count + $this->deleting?->punches_count + $this->deleting?->leave_requests_count + $this->deleting?->overtime_requests_count + $this->deleting?->payslips_count))
                 <div>
                     <flux:heading size="lg">Deactivate {{ $this->deleting->name }}?</flux:heading>
                     <flux:text class="mt-2">
                         This employee has {{ $this->deleting->attendances_count }} attendance {{ \Illuminate\Support\Str::plural('record', $this->deleting->attendances_count) }}, {{ $this->deleting->punches_count }} {{ \Illuminate\Support\Str::plural('scan', $this->deleting->punches_count) }}, {{ $this->deleting->leave_requests_count }} leave and {{ $this->deleting->overtime_requests_count }} overtime {{ \Illuminate\Support\Str::plural('request', $this->deleting->overtime_requests_count) }}, so they can't be deleted.
+                        {{ $this->deleting->payslips_count ? 'They also have '.$this->deleting->payslips_count.' '.\Illuminate\Support\Str::plural('payslip', $this->deleting->payslips_count).'; payslips are kept for good.' : '' }}
                         Today becomes their last working day, and their history is kept for payroll and audits.
                     </flux:text>
                 </div>
@@ -689,7 +690,7 @@ new #[Title('Employees')] class extends Component {
                 <flux:modal.close>
                     <flux:button variant="ghost">Cancel</flux:button>
                 </flux:modal.close>
-                <flux:button variant="danger" wire:click="delete">{{ ($this->deleting?->attendances_count + $this->deleting?->punches_count + $this->deleting?->leave_requests_count + $this->deleting?->overtime_requests_count) ? 'Deactivate' : 'Delete' }}</flux:button>
+                <flux:button variant="danger" wire:click="delete">{{ ($this->deleting?->attendances_count + $this->deleting?->punches_count + $this->deleting?->leave_requests_count + $this->deleting?->overtime_requests_count + $this->deleting?->payslips_count) ? 'Deactivate' : 'Delete' }}</flux:button>
             </div>
         </div>
     </flux:modal>

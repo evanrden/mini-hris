@@ -81,4 +81,11 @@ return [
     'min_wage' => (int) env('HRIS_MIN_WAGE', 0),
     'overtime_round_up' => (int) env('HRIS_OVERTIME_ROUND_UP', 0),
 
+    /*
+    | Payroll (docs/research/16). jkk_class: the company's JKK risk class (very_low 0.24%, low
+    | 0.54%, medium 0.89%, high 1.27%, very_high 1.74%; PP 44/2015). min_wage (above) is also the
+    | floor of the BPJS Kesehatan base and the BPJS base for interns (Permenaker 5/2021 Pasal 45).
+    */
+    'jkk_class' => env('HRIS_JKK_CLASS', 'very_low'),
+
 ];

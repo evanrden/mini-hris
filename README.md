@@ -91,11 +91,13 @@ Livewire pages (resources/views/pages)
     -> services (app/Services)       MonthlyRecap, AttendanceStats, AttendanceSpreadsheet,
                                      ScanLogImport, AttendanceClock, HolidayCalendar,
                                      LeaveService, LeaveBalances, LeaveCalendar,
-                                     OvertimeService, OvertimeCalculator, OvertimeReport
-    -> rules (app/Support)           WorkTime (late, hours, working days), OvertimeRules,
+                                     OvertimeService, OvertimeCalculator, OvertimeReport,
+                                     PayrollService, PayrollCalculator
+    -> rules (app/Support)           WorkTime (late, hours, working days), OvertimeRules, PayrollRules,
                                      PunchPairing, EmploymentRules (UU 27/2026), IndonesianId (NIK)
     -> Eloquent models (app/Models)  Employee, Department, Attendance, AttendancePunch, Holiday,
-                                     LeaveType, LeaveRequest, LeaveBalanceEntry, OvertimeRequest, User
+                                     LeaveType, LeaveRequest, LeaveBalanceEntry, OvertimeRequest,
+                                     PayrollRun, Payslip, PayslipLine, PayrollItem, User
     -> PostgreSQL                    (SQLite works too, for a quick try and the fast test run)
 ```
 
@@ -115,7 +117,7 @@ A few decisions worth knowing about:
   (`LeaveCalendar`), so the attendance page, the dashboard and the recap agree; overtime pay is
   calculated from the attendance when it's needed, so a late import of the scans is included.
 
-Checks: 400 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
+Checks: 437 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
 Actions runs every test on both SQLite and PostgreSQL. The legal rules each have tests with
 worked examples, and the tests were checked by planting bugs to make sure they fail.
 
@@ -168,6 +170,7 @@ HRIS_LEAVE_EXPIRY_MONTHS=12
 HRIS_SHORT_DAY=            # 6-day weeks: the shortest working day (6 = Saturday)
 HRIS_MIN_WAGE=0            # overtime hourly wage never below this / 173 (0 = off)
 HRIS_OVERTIME_ROUND_UP=0   # round paid overtime minutes up to this step (0 = by the minute)
+HRIS_JKK_CLASS=very_low    # BPJS JKK risk class: very_low 0.24% ... very_high 1.74%
 HRIS_DEMO=false
 ```
 
