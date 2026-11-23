@@ -2,7 +2,7 @@
 
 An HR system for Indonesian companies, built with Laravel 13, Livewire 4 and PostgreSQL. It covers
 employee records, daily attendance, imports straight from fingerprint machines, the national
-holiday calendar, leave, overtime and the monthly attendance recap that payroll works from.
+holiday calendar, leave, overtime, the monthly attendance recap, and payroll with payslips.
 
 I built it as a portfolio project while applying for HRIS developer roles. The scope follows
 research into nine Indonesian HRIS products (Talenta, CATAPA, Gadjian, LinovHR and others) and
@@ -52,6 +52,20 @@ the 2026 labour and tax rules. That research is in [`docs/research`](docs/resear
   and leave days; warns when a meal is owed (4 h or more).
 - A month report with an Excel export that shows each request's bands, rate hours and pay.
 
+**Payroll and payslips (penggajian, slip gaji)**
+- One run per month: calculate as often as needed, then lock (months lock in order), then mark
+  paid. Only an admin can unlock, with a reason that stays in the history; a paid month is final.
+- Pay from what the app already knows: pro-rated for joiners and leavers, absent days and unpaid
+  leave at a 21st of the wage (PP 36/2021 Pasal 17), long sickness at 75/50/25% and maternity
+  months 5-6 at 75% (UU 27/2026), approved overtime, plus THR, bonuses and deductions HR adds
+  (only the kinds PP 36 Pasal 63 allows, at most half the pay).
+- BPJS on the monthly wage with the JP cap of that month; PPh 21 by TER, with the yearly
+  calculation in December and in a leaver's last month (PMK 168/2023), interns at the Pasal 17
+  rate, a married woman on her own PTKP unless her husband has no income, and unused annual
+  leave paid out on exit with its final tax (PP 68/2009).
+- Each payslip shows how every line was worked out and why the payroll needs a second look
+  (a basic wage under 75%, missing months, deductions over the limit). PDF download.
+
 **Monthly recap (rekap absensi)**
 - One row per employee: working days, present, times late and minutes, absent, leave, sick,
   permission, hours, overtime and the attendance rate.
@@ -74,8 +88,9 @@ the 2026 labour and tax rules. That research is in [`docs/research`](docs/resear
 - Exports never contain spreadsheet formulas, so a name like `=HYPERLINK(...)` stays plain text.
 
 **Roles**
-- Admin, HR and a read-only viewer. Viewers never see salaries, overtime pay, NIK, bank numbers,
-  leave reasons or doctor's letters (personal data under UU PDP 27/2022).
+- Admin, HR and a read-only viewer. Viewers never see salaries, payroll, overtime pay, NIK, bank
+  numbers, leave reasons or doctor's letters (personal data under UU PDP 27/2022). Payslips show
+  only the last 4 digits of a bank account.
 - Every action that changes data is checked on the server, not only by hiding a button.
 
 | Monthly recap | Holiday calendar |
@@ -117,7 +132,7 @@ A few decisions worth knowing about:
   (`LeaveCalendar`), so the attendance page, the dashboard and the recap agree; overtime pay is
   calculated from the attendance when it's needed, so a late import of the scans is included.
 
-Checks: 437 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
+Checks: 445 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
 Actions runs every test on both SQLite and PostgreSQL. The legal rules each have tests with
 worked examples, and the tests were checked by planting bugs to make sure they fail.
 
@@ -168,7 +183,7 @@ HRIS_CUTI_BERSAMA_OFF=true
 HRIS_ANNUAL_LEAVE_DAYS=12
 HRIS_LEAVE_EXPIRY_MONTHS=12
 HRIS_SHORT_DAY=            # 6-day weeks: the shortest working day (6 = Saturday)
-HRIS_MIN_WAGE=0            # overtime hourly wage never below this / 173 (0 = off)
+HRIS_MIN_WAGE=0            # the UMK/UMP: overtime floor, BPJS Kesehatan floor, interns' BPJS base (0 = off)
 HRIS_OVERTIME_ROUND_UP=0   # round paid overtime minutes up to this step (0 = by the minute)
 HRIS_JKK_CLASS=very_low    # BPJS JKK risk class: very_low 0.24% ... very_high 1.74%
 HRIS_DEMO=false
@@ -186,7 +201,8 @@ tests on PostgreSQL.
 
 ## What's next
 
-- A payslip with PPh 21 (TER and the December recalculation) and BPJS, using the 2026 rates
+- Payroll files: bank transfer, BPJS report and the Coretax e-Bupot (BPMP) upload
+- Severance (uang pesangon) by the reason for leaving
 - Time zones per site (WIB, WITA, WIT) for estates outside Jakarta
 - Indonesian language
 - Employee logins (ESS), so employees request leave and agree to overtime themselves

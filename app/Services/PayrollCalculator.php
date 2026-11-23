@@ -108,7 +108,7 @@ class PayrollCalculator
                 $lines[] = ['kind' => $kind, 'code' => $code, 'label' => $label, 'amount' => $amount, 'basis' => $basis, 'taxable' => $taxable, 'a1_bucket' => $bucket];
             }
         };
-        $rp = fn (int|float $n) => 'Rp '.number_format((float) $n, 0, '.', ',');
+        $rp = fn (int|float $n) => 'Rp '.number_format((float) $n, 0, ',', '.');   // Indonesian style, like the rest of the app
         $num = fn (float $n) => rtrim(rtrim(number_format($n, 2, '.', ''), '0'), '.');
 
         $intern = $e->employment_status === 'intern';
@@ -170,8 +170,9 @@ class PayrollCalculator
         }
         $bpjs = PayrollRules::bpjs($bpjsWage, $start->format('Y-m'), $minWage, $intern);
         $bpjsBasis = $rp($bpjsWage);
-        foreach (['jht' => 'BPJS JHT (2%)', 'jp' => 'BPJS JP (1%)', 'kes' => 'BPJS Kesehatan (1%)'] as $code => $label) {
-            $add('deduction', $code, $label, $bpjs['employee'][$code] ?? 0, $code === 'kes' ? $rp($bpjs['kes_base']) : ($code === 'jp' ? $rp($bpjs['jp_base']) : $bpjsBasis));
+        foreach (['jht' => ['BPJS JHT', '2%'], 'jp' => ['BPJS JP', '1%'], 'kes' => ['BPJS Kesehatan', '1%']] as $code => [$label, $pct]) {
+            $base = $code === 'kes' ? $rp($bpjs['kes_base']) : ($code === 'jp' ? $rp($bpjs['jp_base']) : $bpjsBasis);
+            $add('deduction', $code, $label, $bpjs['employee'][$code] ?? 0, "{$pct} of {$base}");
         }
         $employerLabels = ['jht' => 'BPJS JHT (3.7%)', 'jkk' => 'BPJS JKK ('.$num(PayrollRules::jkkRate() / 1000).'%)', 'jkm' => 'BPJS JKM (0.3%)',
             'jp' => 'BPJS JP (2%)', 'kes' => 'BPJS Kesehatan (4%)'];
@@ -239,7 +240,7 @@ class PayrollCalculator
                 $payout = PayrollRules::days($wage, $days);
                 $add('earning', 'leave_payout', 'Unused annual leave paid out', $payout, "{$num($days)} × {$dayRate}, UU 27/2026 Pasal 232(4)");
                 $finalTax = PayrollRules::pesangonTax($payout);
-                $add('deduction', 'final_tax', 'Final tax on the leave payout', $finalTax, 'PP 68/2009 (0% up to Rp 50,000,000)');
+                $add('deduction', 'final_tax', 'Final tax on the leave payout', $finalTax, 'PP 68/2009 (0% up to Rp 50.000.000)');
             }
         }
 
@@ -267,9 +268,7 @@ class PayrollCalculator
         if ($net < 0) {
             $notes[] = 'Net pay is negative: check the deductions.';
         }
-        if ($countedUntil === null || $countedUntil->lt($end)) {
-            $notes[] = 'Attendance counted up to '.($countedUntil?->format('j M Y') ?? 'no day yet').': absent days after that are not in yet.';
-        }
+        // "Attendance counted up to ..." is the same for everyone: the payroll page shows it once.
 
         return [
             'employee' => $e,

@@ -1,0 +1,582 @@
+<?php
+
+use App\Enums\Role;
+use App\Models\Employee;
+use App\Models\PayrollItem;
+use App\Models\PayrollRun;
+use App\Services\PayrollService;
+use Carbon\CarbonImmutable;
+use Flux\Flux;
+use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+
+/**
+ * Payroll (penggajian): one run per month. Calculate (as often as needed while it is a draft),
+ * check the payslips and their warnings, add THR, bonuses and deductions, lock, mark paid.
+ * Rules: docs/research/16. HR and admin only (the route needs view-salary).
+ */
+new #[Title('Payroll')] class extends Component {
+    private const PICKER_LIMIT = 50;
+
+    #[Url] public string $month = '';
+    #[Url] public string $tab = 'payslips';   // payslips | items | history
+    #[Url] public string $search = '';
+
+    // Add-item form
+    public string $pickerSearch = '';
+    public string $employee_id = '';
+    public string $type = 'bonus';
+    public string $deduction_kind = '';
+    public string $amount = '';
+    public string $note = '';
+
+    // Unlock and paid forms
+    public string $unlockReason = '';
+    public string $payDate = '';
+
+    #[Locked] public bool $isAdmin = false;
+
+    public function mount(): void
+    {
+        $this->isAdmin = auth()->user()->role === Role::Admin;
+        $this->normalise();
+    }
+
+    public function updated(string $property): void
+    {
+        if (in_array($property, ['month', 'tab', 'search'], true)) {
+            $this->normalise();
+            unset($this->run, $this->payslips, $this->items);
+        }
+    }
+
+    private function normalise(): void
+    {
+        $valid = preg_match('/^(\d{4})-(\d{2})$/', $this->month, $m) && checkdate((int) $m[2], 1, (int) $m[1]) && (int) $m[1] >= 2024 && (int) $m[1] <= 2100;
+        $this->month = $valid ? $this->month : today()->format('Y-m');
+        $this->tab = in_array($this->tab, ['payslips', 'items', 'history'], true) ? $this->tab : 'payslips';
+        $this->search = mb_substr($this->search, 0, 100);
+    }
+
+    private function monthStart(): CarbonImmutable
+    {
+        return CarbonImmutable::parse($this->month.'-01');
+    }
+
+    // ---- Data --------------------------------------------------------------------------
+
+    #[Computed]
+    public function run(): ?PayrollRun
+    {
+        return PayrollRun::with('calculator:id,name')->where('month', $this->monthStart()->toDateString())->first();
+    }
+
+    #[Computed]
+    public function payslips()
+    {
+        if (! $this->run) {
+            return collect();
+        }
+
+        return $this->run->payslips()
+            ->when(trim($this->search) !== '', fn ($q) => $q->whereIn('employee_id', Employee::search(trim($this->search))->select('id')))
+            ->orderBy('name')->orderBy('id')
+            ->get(['id', 'employee_id', 'employee_number', 'name', 'department', 'position', 'employment_status', 'tax_method',
+                'ptkp_status', 'ter_rate_bp', 'earnings', 'employee_bpjs', 'employer_bpjs', 'pph21', 'final_tax', 'other_deductions', 'net_pay', 'notes']);
+    }
+
+    /** Totals over the whole run, whatever the search. */
+    #[Computed]
+    public function totals(): array
+    {
+        $q = $this->run?->payslips()->toBase();
+
+        return [
+            'count' => $q ? (int) $q->count() : 0,
+            'earnings' => $q ? (int) $q->sum('earnings') : 0,
+            'employee_bpjs' => $q ? (int) $q->sum('employee_bpjs') : 0,
+            'employer_bpjs' => $q ? (int) $q->sum('employer_bpjs') : 0,
+            'pph21' => $q ? (int) $q->sum('pph21') + (int) $q->sum('final_tax') : 0,
+            'net_pay' => $q ? (int) $q->sum('net_pay') : 0,
+        ];
+    }
+
+    #[Computed]
+    public function items()
+    {
+        return PayrollItem::with(['employee:id,name,employee_number'])
+            ->where('month', $this->monthStart()->toDateString())
+            ->orderBy('id')->get();
+    }
+
+    #[Computed]
+    public function pickerEmployees()
+    {
+        $start = $this->monthStart();
+
+        return Employee::whereDate('join_date', '<=', $start->endOfMonth()->toDateString())
+            ->where(fn ($q) => $q->whereNull('end_date')->orWhereDate('end_date', '>=', $start->toDateString()))
+            ->search(trim($this->pickerSearch))->orderBy('name')->limit(self::PICKER_LIMIT)->get(['id', 'name', 'employee_number']);
+    }
+
+    public function updatedPickerSearch(): void
+    {
+        $this->pickerSearch = mb_substr($this->pickerSearch, 0, 60);
+        unset($this->pickerEmployees);
+        $ids = $this->pickerEmployees->pluck('id')->map(fn ($id) => (string) $id);
+        if ($ids->count() === 1 && trim($this->pickerSearch) !== '') {
+            $this->employee_id = $ids->first();
+        } elseif (! $ids->contains($this->employee_id)) {
+            $this->employee_id = '';
+        }
+    }
+
+    private function editable(): bool
+    {
+        return $this->run === null || $this->run->isDraft();
+    }
+
+    private function fail(ValidationException $e): void
+    {
+        Flux::toast(variant: 'danger', text: collect($e->errors())->flatten()->first());
+    }
+
+    private function refresh(): void
+    {
+        unset($this->run, $this->payslips, $this->totals, $this->items);
+    }
+
+    // ---- Run actions -------------------------------------------------------------------
+
+    public function calculate(PayrollService $service): void
+    {
+        $this->authorize('manage-hr');
+        try {
+            $run = $service->calculate($this->monthStart(), auth()->user());
+        } catch (ValidationException $e) {
+            $this->fail($e);
+
+            return;
+        }
+        $this->refresh();
+        Flux::toast(variant: 'success', text: "Calculated {$run->payslips()->count()} payslips for {$run->month->format('F Y')}.");
+    }
+
+    public function lock(PayrollService $service): void
+    {
+        $this->authorize('manage-hr');
+        try {
+            $run = $service->lock($service->runFor($this->monthStart()), auth()->user());
+        } catch (ValidationException $e) {
+            $this->fail($e);
+
+            return;
+        }
+        $this->refresh();
+        Flux::toast(variant: 'success', text: "{$run->month->format('F Y')} is locked: the payslips are final.");
+    }
+
+    public function openUnlock(): void
+    {
+        $this->authorize('manage-hr');
+        $this->reset('unlockReason');
+        $this->resetValidation();
+        Flux::modal('payroll-unlock')->show();
+    }
+
+    public function unlock(PayrollService $service): void
+    {
+        $this->authorize('manage-hr');
+        $this->resetValidation();   // an earlier "too short" stays otherwise
+        if (! $this->run) {
+            return;
+        }
+        try {
+            $service->unlock($this->run, auth()->user(), $this->unlockReason);
+        } catch (ValidationException $e) {
+            if (isset($e->errors()['reason'])) {
+                throw ValidationException::withMessages(['unlockReason' => $e->errors()['reason']]);   // under the field
+            }
+            Flux::modal('payroll-unlock')->close();
+            $this->fail($e);
+
+            return;
+        }
+        Flux::modal('payroll-unlock')->close();
+        $this->refresh();
+        Flux::toast(text: 'Unlocked: the run is a draft again.');
+    }
+
+    public function openPaid(): void
+    {
+        $this->authorize('manage-hr');
+        $this->payDate = today()->toDateString();
+        $this->resetValidation();
+        Flux::modal('payroll-paid')->show();
+    }
+
+    public function markPaid(PayrollService $service): void
+    {
+        $this->authorize('manage-hr');
+        $this->validate(['payDate' => ['required', 'date_format:Y-m-d', 'after_or_equal:'.$this->monthStart()->subMonth()->toDateString(),
+            'before_or_equal:'.today()->addMonths(2)->toDateString()]], ['payDate.*' => 'Enter the day the money went out (around this month).']);
+        if (! $this->run) {
+            return;
+        }
+        try {
+            $service->markPaid($this->run, auth()->user(), $this->payDate);
+        } catch (ValidationException $e) {
+            Flux::modal('payroll-paid')->close();
+            $this->fail($e);
+
+            return;
+        }
+        Flux::modal('payroll-paid')->close();
+        $this->refresh();
+        Flux::toast(variant: 'success', text: 'Marked paid. A paid run is final: fix any mistake in next month.');
+    }
+
+    // ---- Items -------------------------------------------------------------------------
+
+    public function openItem(?int $employeeId = null): void
+    {
+        $this->authorize('manage-hr');
+        $this->reset('pickerSearch', 'employee_id', 'deduction_kind', 'amount', 'note');
+        $this->type = 'bonus';
+        if ($employeeId) {
+            $employee = Employee::find($employeeId);
+            $this->pickerSearch = (string) $employee?->employee_number;
+            unset($this->pickerEmployees);
+            $this->employee_id = (string) $employee?->id;
+        }
+        $this->resetValidation();
+        Flux::modal('payroll-item')->show();
+    }
+
+    public function saveItem(PayrollService $service): void
+    {
+        $this->authorize('manage-hr');
+        $this->validate([
+            'employee_id' => ['required', 'integer', 'exists:employees,id'],
+            'type' => ['required', 'in:'.implode(',', array_keys(PayrollItem::TYPES))],
+            'amount' => $this->type === 'waive_absence' ? ['nullable'] : ['required', 'integer', 'min:1', 'max:10000000000'],
+            'note' => ['required', 'string', 'min:3', 'max:300'],
+        ], ['employee_id.required' => 'Choose the employee.', 'amount.*' => 'Enter the amount in rupiah, above 0.', 'note.*' => 'Write what it is for.']);
+
+        try {
+            $item = $service->addItem($this->monthStart(), ['employee_id' => (int) $this->employee_id, 'type' => $this->type,
+                'amount' => (int) $this->amount, 'deduction_kind' => $this->deduction_kind ?: null, 'note' => $this->note], auth()->user());
+        } catch (ValidationException $e) {
+            $errors = $e->errors();
+            if (isset($errors['item'])) {
+                Flux::modal('payroll-item')->close();
+                $this->fail($e);
+
+                return;
+            }
+            throw $e;
+        }
+
+        Flux::modal('payroll-item')->close();
+        unset($this->items);
+        Flux::toast(variant: 'success', text: "Added: {$item->label()} for {$item->employee->name}. Calculate again to see it on the payslip.");
+    }
+
+    public function removeItem(int $id, PayrollService $service): void
+    {
+        $this->authorize('manage-hr');
+        $item = PayrollItem::find($id);
+        if (! $item) {
+            return;
+        }
+        try {
+            $service->removeItem($item);
+        } catch (ValidationException $e) {
+            $this->fail($e);
+
+            return;
+        }
+        unset($this->items);
+        Flux::toast(text: 'Removed. Calculate again to update the payslip.');
+    }
+}; ?>
+
+<section class="w-full space-y-6">
+    @php
+        $canManage = auth()->user()->can('manage-hr');
+        $rp = fn (int $n) => ($n < 0 ? '−' : '').'Rp '.number_format(abs($n), 0, ',', '.');
+        $run = $this->run;
+        $statusColor = ['draft' => 'amber', 'locked' => 'blue', 'paid' => 'green'];
+        $warned = $this->payslips->filter(fn ($p) => ! empty($p->notes['warnings']))->count();
+    @endphp
+
+    <div class="flex flex-wrap items-end justify-between gap-4">
+        <div>
+            <flux:heading size="xl" level="1">Payroll</flux:heading>
+            <flux:text class="mt-1">Penggajian: one run per month, from the attendance, leave and overtime. PPh 21 by TER, BPJS on the monthly wage.</flux:text>
+        </div>
+        <div class="w-44">
+            <flux:input wire:model.live="month" type="month" aria-label="Month" />
+        </div>
+    </div>
+
+    <flux:card class="space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="space-y-1">
+                <div class="flex items-center gap-2">
+                    <flux:heading size="lg">{{ $this->monthStart()->format('F Y') }}</flux:heading>
+                    @if ($run)
+                        <flux:badge size="sm" :color="$statusColor[$run->status] ?? 'zinc'">{{ $run->statusLabel() }}</flux:badge>
+                    @endif
+                </div>
+                <flux:text class="text-sm">
+                    @if (! $run)
+                        No payroll for this month yet.
+                    @elseif ($run->isPaid())
+                        Paid on {{ $run->pay_date?->format('j M Y') }}. Final: a mistake is fixed with an item in the next month.
+                    @elseif ($run->isLocked())
+                        Locked {{ $run->locked_at?->format('j M Y, H:i') }}: the payslips are final.
+                    @else
+                        Draft{{ $run->calculated_at ? ', calculated '.$run->calculated_at->format('j M Y, H:i').($run->calculator ? ' by '.$run->calculator->name : '') : '' }}. Calculate again after changes to attendance, leave, overtime or items.
+                    @endif
+                </flux:text>
+            </div>
+            @if ($canManage)
+                <div class="flex flex-wrap gap-2">
+                    @if (! $run || $run->isDraft())
+                        <flux:button icon="calculator" wire:click="calculate" wire:loading.attr="disabled" wire:target="calculate">{{ $run ? 'Calculate again' : 'Calculate payroll' }}</flux:button>
+                        @if ($run && $this->totals['count'])
+                            <flux:button variant="primary" icon="lock-closed" wire:click="lock" wire:loading.attr="disabled" wire:target="lock"
+                                wire:confirm="Lock {{ $this->monthStart()->format('F Y') }}? It is calculated one last time and the payslips become final.">Lock</flux:button>
+                        @endif
+                    @elseif ($run->isLocked())
+                        @if ($isAdmin)
+                            <flux:button icon="lock-open" wire:click="openUnlock">Unlock</flux:button>
+                        @endif
+                        <flux:button variant="primary" icon="check" wire:click="openPaid">Mark paid</flux:button>
+                    @endif
+                </div>
+            @endif
+        </div>
+
+        @php $until = $run?->isDraft() ? $this->payslips->first()?->notes['days']['counted_until'] ?? null : null; @endphp
+        @if ($run?->isDraft() && $this->totals['count'] && $until !== $this->monthStart()->endOfMonth()->toDateString())
+            <flux:text class="text-sm text-amber-700 dark:text-amber-400">
+                Attendance is counted up to {{ $until ? \Carbon\CarbonImmutable::parse($until)->format('j M Y') : 'no day yet' }}: absent days after that aren't in yet. Lock after the month ends.
+            </flux:text>
+        @endif
+
+        @if ($run && $this->totals['count'])
+            <div class="grid grid-cols-2 gap-3 border-t border-zinc-100 pt-3 sm:grid-cols-3 lg:grid-cols-6 dark:border-zinc-700">
+                @foreach ([
+                    ['Payslips', (string) $this->totals['count']],
+                    ['Earnings', $rp($this->totals['earnings'])],
+                    ['Employee BPJS', $rp($this->totals['employee_bpjs'])],
+                    ['PPh 21', $rp($this->totals['pph21'])],
+                    ['Net pay', $rp($this->totals['net_pay'])],
+                    ['Company BPJS', $rp($this->totals['employer_bpjs'])],
+                ] as [$label, $value])
+                    <div>
+                        <flux:text class="text-xs">{{ $label }}</flux:text>
+                        <div class="font-semibold tabular-nums text-zinc-800 dark:text-white">{{ $value }}</div>
+                    </div>
+                @endforeach
+            </div>
+        @endif
+    </flux:card>
+
+    <div class="flex flex-wrap items-center gap-3">
+        <flux:radio.group wire:model.live="tab" variant="segmented">
+            <flux:radio value="payslips" label="Payslips" />
+            <flux:radio value="items" label="Items{{ $this->items->count() ? ' ('.$this->items->count().')' : '' }}" />
+            <flux:radio value="history" label="History" />
+        </flux:radio.group>
+        @if ($tab === 'payslips')
+            <div class="w-full sm:w-64">
+                <flux:input wire:model.live.debounce.300ms="search" icon="magnifying-glass" placeholder="Search employee" maxlength="100" clearable />
+            </div>
+            @if ($warned)
+                <flux:badge color="amber" icon="exclamation-triangle">{{ $warned }} {{ \Illuminate\Support\Str::plural('payslip', $warned) }} with notes to check</flux:badge>
+            @endif
+        @elseif ($tab === 'items' && $canManage && $this->editable())
+            <flux:button size="sm" icon="plus" wire:click="openItem">Add item</flux:button>
+        @endif
+    </div>
+
+    @if ($tab === 'payslips')
+        <div wire:loading.class="opacity-50" wire:target="search,calculate,lock">
+            <flux:table>
+                <flux:table.columns>
+                    <flux:table.column>Employee</flux:table.column>
+                    <flux:table.column align="end">Earnings</flux:table.column>
+                    <flux:table.column align="end" class="hidden md:table-cell">BPJS</flux:table.column>
+                    <flux:table.column align="end">PPh 21</flux:table.column>
+                    <flux:table.column align="end" class="hidden lg:table-cell">Other deductions</flux:table.column>
+                    <flux:table.column align="end">Net pay</flux:table.column>
+                    <flux:table.column><span class="sr-only">Open</span></flux:table.column>
+                </flux:table.columns>
+                <flux:table.rows>
+                    @forelse ($this->payslips as $p)
+                        @php $warnings = $p->notes['warnings'] ?? []; @endphp
+                        <flux:table.row :key="'ps-'.$p->id">
+                            <flux:table.cell class="max-w-56 whitespace-normal">
+                                <div class="font-medium text-zinc-800 dark:text-white">{{ $p->name }}</div>
+                                <div class="text-xs text-zinc-500"><span class="font-mono">{{ $p->employee_number }}</span>{{ $p->department ? ' · '.$p->department : '' }}</div>
+                                @if ($warnings)
+                                    <div class="mt-0.5 text-xs text-amber-700 dark:text-amber-400" title="{{ implode(' ', $warnings) }}">{{ count($warnings) }} {{ \Illuminate\Support\Str::plural('note', count($warnings)) }} to check</div>
+                                @endif
+                            </flux:table.cell>
+                            <flux:table.cell align="end" class="whitespace-nowrap tabular-nums">{{ $rp($p->earnings) }}</flux:table.cell>
+                            <flux:table.cell align="end" class="hidden whitespace-nowrap tabular-nums md:table-cell">{{ $rp($p->employee_bpjs) }}</flux:table.cell>
+                            <flux:table.cell align="end" class="whitespace-nowrap tabular-nums">
+                                <div @class(['text-green-700 dark:text-green-400' => $p->pph21 < 0])>{{ $rp($p->pph21) }}</div>
+                                <div class="text-xs text-zinc-500">{{ match ($p->tax_method) { 'ter' => 'TER '.rtrim(rtrim(number_format($p->ter_rate_bp / 100, 2, '.', ''), '0'), '.').'%', 'annual' => 'Yearly', default => 'Intern' } }}</div>
+                            </flux:table.cell>
+                            <flux:table.cell align="end" class="hidden whitespace-nowrap tabular-nums lg:table-cell">{{ $p->other_deductions + $p->final_tax ? $rp($p->other_deductions + $p->final_tax) : '–' }}</flux:table.cell>
+                            <flux:table.cell align="end" class="whitespace-nowrap font-medium tabular-nums">{{ $rp($p->net_pay) }}</flux:table.cell>
+                            <flux:table.cell align="end">
+                                <flux:button size="sm" variant="ghost" icon="document-text" :href="route('payroll.payslip', $p->id)" wire:navigate aria-label="Open the payslip of {{ $p->name }}">Payslip</flux:button>
+                            </flux:table.cell>
+                        </flux:table.row>
+                    @empty
+                        <flux:table.row>
+                            <flux:table.cell colspan="7" class="py-10 text-center text-zinc-500">
+                                {{ $run ? 'No payslips match.' : 'Calculate the payroll to see the payslips.' }}
+                            </flux:table.cell>
+                        </flux:table.row>
+                    @endforelse
+                </flux:table.rows>
+            </flux:table>
+        </div>
+    @elseif ($tab === 'items')
+        <flux:table>
+            <flux:table.columns>
+                <flux:table.column>Employee</flux:table.column>
+                <flux:table.column>Item</flux:table.column>
+                <flux:table.column align="end">Amount</flux:table.column>
+                <flux:table.column>Note</flux:table.column>
+                @if ($canManage && $this->editable())
+                    <flux:table.column><span class="sr-only">Remove</span></flux:table.column>
+                @endif
+            </flux:table.columns>
+            <flux:table.rows>
+                @forelse ($this->items as $item)
+                    <flux:table.row :key="'item-'.$item->id">
+                        <flux:table.cell class="max-w-52 whitespace-normal">
+                            <div class="font-medium text-zinc-800 dark:text-white">{{ $item->employee->name }}</div>
+                            <div class="font-mono text-xs text-zinc-500">{{ $item->employee->employee_number }}</div>
+                        </flux:table.cell>
+                        <flux:table.cell>
+                            <flux:badge size="sm" :color="$item->type === 'deduction' ? 'red' : ($item->type === 'waive_absence' ? 'zinc' : 'green')">{{ $item->label() }}</flux:badge>
+                        </flux:table.cell>
+                        <flux:table.cell align="end" class="whitespace-nowrap tabular-nums">{{ $item->type === 'waive_absence' ? '–' : $rp($item->amount) }}</flux:table.cell>
+                        <flux:table.cell class="max-w-72 whitespace-normal text-sm">{{ $item->note }}</flux:table.cell>
+                        @if ($canManage && $this->editable())
+                            <flux:table.cell align="end">
+                                <flux:button size="sm" variant="ghost" icon="trash" wire:click="removeItem({{ $item->id }})"
+                                    wire:confirm="Remove this item?" aria-label="Remove this item" />
+                            </flux:table.cell>
+                        @endif
+                    </flux:table.row>
+                @empty
+                    <flux:table.row>
+                        <flux:table.cell colspan="5" class="py-10 text-center text-zinc-500">No THR, bonus, deduction or other item this month.</flux:table.cell>
+                    </flux:table.row>
+                @endforelse
+            </flux:table.rows>
+        </flux:table>
+    @else
+        <flux:card>
+            @if ($run && $run->history)
+                <ol class="space-y-2 text-sm">
+                    @foreach (array_reverse($run->history) as $h)
+                        <li>
+                            <span class="tabular-nums text-zinc-500">{{ \Carbon\CarbonImmutable::parse($h['at'])->format('j M Y, H:i') }}</span>
+                            <span class="font-medium text-zinc-800 dark:text-white">{{ $h['action'] }}</span> by {{ $h['by'] }}{{ isset($h['note']) ? ': '.$h['note'] : '' }}
+                        </li>
+                    @endforeach
+                </ol>
+            @else
+                <flux:text>Nothing has happened to this month's payroll yet.</flux:text>
+            @endif
+        </flux:card>
+    @endif
+
+    <flux:text class="text-xs">
+        Absent days and unpaid leave: (basic + fixed allowance) &divide; {{ \App\Support\PayrollRules::dayDivisor() }} a day (PP 36/2021 Pasal 17). Joiners and leavers are paid for the working days employed; BPJS is the whole month.
+        December and a leaver's last month get the yearly tax calculation (PMK 168/2023). Months lock in order, and only an admin can unlock.
+    </flux:text>
+
+    @if ($canManage)
+        <flux:modal name="payroll-item" class="w-full max-w-lg">
+            <form wire:submit="saveItem" class="space-y-4">
+                <flux:heading size="lg">Add an item for {{ $this->monthStart()->format('F Y') }}</flux:heading>
+
+                <div class="space-y-2">
+                    <flux:input wire:model.live.debounce.250ms="pickerSearch" icon="magnifying-glass" label="Employee" placeholder="Type a name or employee number" maxlength="60" clearable />
+                    <flux:select wire:model="employee_id" aria-label="Choose the employee" placeholder="Choose the employee">
+                        @foreach ($this->pickerEmployees as $e)
+                            <flux:select.option wire:key="item-pick-{{ $e->id }}" value="{{ $e->id }}">{{ $e->name }} ({{ $e->employee_number }})</flux:select.option>
+                        @endforeach
+                    </flux:select>
+                    <flux:error name="employee_id" />
+                </div>
+
+                <flux:select wire:model.live="type" label="What is it?">
+                    @foreach (\App\Models\PayrollItem::TYPES as $value => $label)
+                        <flux:select.option value="{{ $value }}">{{ $label }}</flux:select.option>
+                    @endforeach
+                </flux:select>
+
+                @if ($type === 'deduction')
+                    <flux:select wire:key="deduction-kind" wire:model="deduction_kind" label="Kind of deduction" placeholder="Choose" description="Only these may be taken off a wage (PP 36/2021 Pasal 63), at most half of the pay (Pasal 65).">
+                        @foreach (\App\Models\PayrollItem::DEDUCTION_KINDS as $value => $label)
+                            <flux:select.option value="{{ $value }}">{{ $label }}</flux:select.option>
+                        @endforeach
+                    </flux:select>
+                @endif
+                @if ($type !== 'waive_absence')
+                    <flux:input wire:key="item-amount" wire:model="amount" type="number" min="1" step="1000" label="Amount (Rp)" />
+                @endif
+                <flux:textarea wire:model="note" rows="2" maxlength="300"
+                    :label="$type === 'waive_absence' ? 'Reason' : 'Note (shown on the payslip)'"
+                    :description="$type === 'deduction' ? 'For rent or a loan, refer to the written agreement (Pasal 63(3)).' : ($type === 'thr' ? 'THR is due at least 7 days before the holiday (PP 36/2021 Pasal 9).' : null)" />
+
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close><flux:button variant="ghost">Close</flux:button></flux:modal.close>
+                    <flux:button type="submit" variant="primary" wire:loading.attr="disabled" wire:target="saveItem">Add</flux:button>
+                </div>
+            </form>
+        </flux:modal>
+
+        @if ($isAdmin)
+        <flux:modal name="payroll-unlock" class="w-full max-w-md">
+            <form wire:submit="unlock" class="space-y-4">
+                <flux:heading size="lg">Unlock {{ $this->monthStart()->format('F Y') }}?</flux:heading>
+                <flux:text>The run becomes a draft again and the payslips can change. The reason is kept in the history.</flux:text>
+                <flux:textarea wire:model="unlockReason" label="Reason" rows="2" maxlength="300" />
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close><flux:button variant="ghost">Close</flux:button></flux:modal.close>
+                    <flux:button type="submit" variant="danger">Unlock</flux:button>
+                </div>
+            </form>
+        </flux:modal>
+        @endif
+
+        <flux:modal name="payroll-paid" class="w-full max-w-md">
+            <form wire:submit="markPaid" class="space-y-4">
+                <flux:heading size="lg">Mark {{ $this->monthStart()->format('F Y') }} as paid</flux:heading>
+                <flux:text>After this the run can't be unlocked. Wages must be paid in full on the agreed day (PP 36/2021 Pasal 55); late pay is fined from the 4th day (Pasal 61).</flux:text>
+                <flux:input wire:model="payDate" type="date" label="Pay date" />
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close><flux:button variant="ghost">Close</flux:button></flux:modal.close>
+                    <flux:button type="submit" variant="primary">Mark paid</flux:button>
+                </div>
+            </form>
+        </flux:modal>
+    @endif
+</section>

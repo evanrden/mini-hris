@@ -257,7 +257,7 @@ class PayrollCalculatorTest extends TestCase
         $p = $this->payslip('2026-11-01', $e);
         $this->assertSame(4_500_000, $p->other_deductions);
         $this->assertSame(8_475_350 - 4_500_000, $p->net_pay);
-        $this->assertStringContainsString('Rp 1,500,000 not deducted', implode(' ', $p->notes['warnings']));
+        $this->assertStringContainsString('Rp 1.500.000 not deducted', implode(' ', $p->notes['warnings']));
     }
 
     public function test_only_the_pasal_63_kinds_of_deduction_are_allowed(): void

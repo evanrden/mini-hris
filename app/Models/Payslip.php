@@ -84,6 +84,20 @@ class Payslip extends Model
         return $this->hasMany(PayslipLine::class)->orderBy('position');
     }
 
+    /** "•••• 7890": enough for HR to check, without the full number on screen or paper. */
+    public function maskedAccount(): ?string
+    {
+        $number = (string) $this->bank_account_number;
+
+        return $number === '' ? null : '•••• '.substr($number, -4);
+    }
+
+    /** @return list<string> */
+    public function warnings(): array
+    {
+        return array_values($this->notes['warnings'] ?? []);
+    }
+
     /** The line amount for a code (0 when the payslip has no such line). */
     public function line(string $code, string $kind = 'earning'): int
     {

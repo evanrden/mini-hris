@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\DB;
 class AttendanceSeeder extends Seeder
 {
     /**
-     * Fake attendance for active employees over the last 3 weeks, on the working days set in
+     * Fake attendance for active employees from the 1st of last month to today (so last month's
+     * payroll has a whole month of attendance), on the working days set in
      * HRIS_WORK_DAYS (Mon to Fri by default). One transaction: about 20x faster on SQLite.
      * Most people arrive between 07:30 and 08:15, so a few are late each day.
      * Today only gets clock-ins, so the "not clocked out yet" state is visible.
@@ -30,14 +31,14 @@ class AttendanceSeeder extends Seeder
         $today = now()->startOfDay();
 
         // Laravel 13 dates are immutable: addDay() returns a new date, so assign it back.
-        for ($day = $today->subWeeks(3); $day->lte($today); $day = $day->addDay()) {
+        for ($day = $today->subMonthNoOverflow()->startOfMonth(); $day->lte($today); $day = $day->addDay()) {
             if (! WorkTime::isWorkingDay($day)) {
                 continue;
             }
 
             foreach ($employees as $employee) {
                 // Only days the person was actually employed (joined, not yet left).
-                if (! $employee->isEmployedOn($day) || fake()->boolean(8)) {   // about 8% absent on any day
+                if (! $employee->isEmployedOn($day) || fake()->boolean(3)) {   // about 3% absent on any day
                     continue;
                 }
 

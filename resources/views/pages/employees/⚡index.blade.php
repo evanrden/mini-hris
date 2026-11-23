@@ -56,6 +56,7 @@ new #[Title('Employees')] class extends Component {
     public string $base_salary = '';
     public string $fixed_allowance = '0';
     public string $ptkp_status = 'TK/0';
+    public bool $husband_no_income = false;
     public string $probation_end_date = '';
     public string $contract_end_date = '';
 
@@ -164,6 +165,7 @@ new #[Title('Employees')] class extends Component {
         $this->base_salary = (string) $e->base_salary;
         $this->fixed_allowance = (string) $e->fixed_allowance;
         $this->ptkp_status = $e->ptkp_status;
+        $this->husband_no_income = $e->husband_no_income;
         $this->probation_end_date = (string) $e->probation_end_date?->toDateString();
         $this->contract_end_date = (string) $e->contract_end_date?->toDateString();
         $this->gender = (string) $e->gender;
@@ -235,6 +237,7 @@ new #[Title('Employees')] class extends Component {
             'base_salary' => ['required', 'integer', 'min:0', 'max:1000000000'],
             'fixed_allowance' => ['required', 'integer', 'min:0', 'max:1000000000'],
             'ptkp_status' => ['required', Rule::in(Employee::PTKP)],
+            'husband_no_income' => ['boolean'],
             'probation_end_date' => ['nullable', 'date_format:Y-m-d'],
             'contract_end_date' => ['nullable', 'date_format:Y-m-d'],
             'gender' => ['nullable', Rule::in(array_keys(Employee::GENDERS))],
@@ -272,6 +275,8 @@ new #[Title('Employees')] class extends Component {
                 $validated[$field] = null;   // optional fields left empty
             }
         }
+        // Only a married woman's tax depends on it (PMK 168/2023 Pasal 9(3)); hidden otherwise.
+        $validated['husband_no_income'] = $this->showsHusbandNoIncome() && $this->husband_no_income;
 
 
         // No "active" switch: the last working day alone decides whether someone still works
@@ -459,12 +464,17 @@ new #[Title('Employees')] class extends Component {
         $this->resetForm();
     }
 
+    public function showsHusbandNoIncome(): bool
+    {
+        return $this->gender === 'F' && str_starts_with($this->ptkp_status, 'K/');
+    }
+
     private function resetForm(): void
     {
         $this->reset([
             'editingId', 'employee_number', 'machine_pin', 'name', 'email', 'phone', 'department_id', 'position',
-            'employment_status', 'join_date', 'end_date', 'base_salary', 'fixed_allowance', 'ptkp_status', 'probation_end_date',
-            'contract_end_date', 'gender', 'birth_date', 'nik', 'npwp', 'bpjs_kesehatan_no', 'bpjs_ketenagakerjaan_no',
+            'employment_status', 'join_date', 'end_date', 'base_salary', 'fixed_allowance', 'ptkp_status', 'husband_no_income',
+            'probation_end_date', 'contract_end_date', 'gender', 'birth_date', 'nik', 'npwp', 'bpjs_kesehatan_no', 'bpjs_ketenagakerjaan_no',
             'bank_name', 'bank_account_number', 'bank_account_name',
         ]);
         $this->resetValidation();
@@ -603,7 +613,7 @@ new #[Title('Employees')] class extends Component {
                 <flux:input wire:model="position" label="Position" />
                 <flux:input wire:model="base_salary" type="number" min="0" step="1000" label="Base salary (Rp per month)" />
                 <flux:input wire:model="fixed_allowance" type="number" min="0" step="1000" label="Fixed allowance (Rp per month)" description="Tunjangan tetap: the same every month, not tied to attendance. Counts in the overtime hourly wage." />
-                <flux:select wire:model="ptkp_status" label="PTKP tax status" description="Status on 1 January; used for PPh 21">
+                <flux:select wire:model.live="ptkp_status" label="PTKP tax status" description="Status on 1 January; used for PPh 21">
                     @foreach (\App\Models\Employee::PTKP as $p)
                         <flux:select.option value="{{ $p }}">{{ $p }}</flux:select.option>
                     @endforeach
@@ -639,11 +649,17 @@ new #[Title('Employees')] class extends Component {
                 <flux:input wire:model="nik" label="NIK (KTP)" inputmode="numeric" maxlength="22" placeholder="16 digits" />
                 <flux:input wire:model="npwp" label="NPWP" inputmode="numeric" maxlength="22" description="Leave empty if the NIK is used as NPWP" />
                 <flux:input wire:model="birth_date" type="date" label="Birth date" />
-                <flux:select wire:model="gender" label="Gender" placeholder="Choose">
+                <flux:select wire:model.live="gender" label="Gender" placeholder="Choose">
                     @foreach (\App\Models\Employee::GENDERS as $value => $label)
                         <flux:select.option value="{{ $value }}">{{ $label }}</flux:select.option>
                     @endforeach
                 </flux:select>
+                @if ($this->showsHusbandNoIncome())
+                    <div class="sm:col-span-2" wire:key="husband-no-income">
+                        <flux:checkbox wire:model="husband_no_income" label="Husband has no income (letter from the kecamatan seen)"
+                            description="Otherwise a married woman is taxed on her own PTKP only, as TK/0 (PMK 168/2023 Pasal 9(2)-(3))." />
+                    </div>
+                @endif
                 <flux:input wire:model="bpjs_kesehatan_no" label="BPJS Kesehatan number" inputmode="numeric" maxlength="20" placeholder="13 digits" />
                 <flux:input wire:model="bpjs_ketenagakerjaan_no" label="BPJS Ketenagakerjaan (KPJ)" inputmode="numeric" maxlength="20" placeholder="11 digits" />
             </div>

@@ -46,6 +46,7 @@ class DatabaseSeeder extends Seeder
             AttendanceSeeder::class,
             LeaveSeeder::class,
             OvertimeSeeder::class,
+            PayrollSeeder::class,
         ]);
     }
 }

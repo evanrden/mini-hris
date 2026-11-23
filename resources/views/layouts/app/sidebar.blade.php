@@ -43,6 +43,14 @@
                         {{ __('Holidays') }}
                     </flux:sidebar.item>
                 </flux:sidebar.group>
+
+                @can('view-salary')
+                    <flux:sidebar.group :heading="__('Pay')" class="grid">
+                        <flux:sidebar.item icon="banknotes" :href="route('payroll.index')" :current="request()->routeIs('payroll.*')" wire:navigate>
+                            {{ __('Payroll') }}
+                        </flux:sidebar.item>
+                    </flux:sidebar.group>
+                @endcan
             </flux:sidebar.nav>
 
             <flux:spacer />
