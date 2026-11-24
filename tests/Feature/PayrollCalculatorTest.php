@@ -104,8 +104,9 @@ class PayrollCalculatorTest extends TestCase
 
     public function test_a_july_joiner_is_refunded_in_december(): void
     {
+        $this->travelTo('2026-12-01 09:00');
         $e = $this->employee(['join_date' => '2026-07-01']);
-        $this->attend($e, '2026-07-01', '2026-11-09');
+        $this->attend($e, '2026-07-01', '2026-11-30');
         $this->lockMonths('2026-07-01', '2026-11-01');
         $this->assertSame([164_650], Payslip::where('employee_id', $e->id)->pluck('pph21')->unique()->values()->all());
 
@@ -292,8 +293,9 @@ class PayrollCalculatorTest extends TestCase
 
     public function test_locking_recalculates_and_freezes(): void
     {
+        $this->travelTo('2026-12-01 09:00');
         $e = $this->employee();
-        $this->attend($e, '2026-11-01', '2026-11-09');
+        $this->attend($e, '2026-11-01', '2026-11-30');
         $run = $this->service()->calculate(CarbonImmutable::parse('2026-11-01'), $this->hr);
         $e->update(['base_salary' => 10_000_000]);
         $run = $this->service()->lock($run, $this->hr);
@@ -311,8 +313,9 @@ class PayrollCalculatorTest extends TestCase
 
     public function test_months_are_locked_in_order_and_unlocked_in_reverse(): void
     {
+        $this->travelTo('2026-12-01 09:00');   // November can be locked once its last working day is over
         $e = $this->employee();
-        $this->attend($e, '2026-10-01', '2026-11-09');
+        $this->attend($e, '2026-10-01', '2026-11-30');
         $october = $this->service()->calculate(CarbonImmutable::parse('2026-10-01'), $this->hr);
         $november = $this->service()->calculate(CarbonImmutable::parse('2026-11-01'), $this->hr);
 
@@ -338,8 +341,9 @@ class PayrollCalculatorTest extends TestCase
 
     public function test_only_an_admin_unlocks_and_a_paid_run_never(): void
     {
+        $this->travelTo('2026-12-01 09:00');
         $e = $this->employee();
-        $this->attend($e, '2026-11-01', '2026-11-09');
+        $this->attend($e, '2026-11-01', '2026-11-30');
         $run = $this->service()->lock($this->service()->runFor(CarbonImmutable::parse('2026-11-01')), $this->hr);
 
         $hr = User::factory()->create(['role' => Role::Hr]);
@@ -362,6 +366,7 @@ class PayrollCalculatorTest extends TestCase
 
     public function test_a_payslip_keeps_the_details_of_its_time(): void
     {
+        $this->travelTo('2026-12-01 09:00');
         $e = $this->employee(['position' => 'Payroll Officer', 'bank_name' => 'BCA', 'bank_account_number' => '1234567890']);
         $run = $this->service()->lock($this->service()->runFor(CarbonImmutable::parse('2026-11-01')), $this->hr);
         $e->update(['position' => 'HR Manager', 'bank_account_number' => '999']);

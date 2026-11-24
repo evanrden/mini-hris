@@ -245,8 +245,8 @@ new #[Title('Payroll')] class extends Component {
     public function markPaid(PayrollService $service): void
     {
         $this->authorize('manage-hr');
-        $this->validate(['payDate' => ['required', 'date_format:Y-m-d', 'after_or_equal:'.$this->monthStart()->subMonth()->toDateString(),
-            'before_or_equal:'.today()->addMonths(2)->toDateString()]], ['payDate.*' => 'Enter the day the money went out (around this month).']);
+        $this->validate(['payDate' => ['required', 'date_format:Y-m-d', 'after_or_equal:'.$this->monthStart()->toDateString(),
+            'before_or_equal:'.today()->toDateString()]], ['payDate.*' => 'Enter the day the money went out: from '.$this->monthStart()->format('j M Y').' up to today.']);
         if (! $this->run) {
             return;
         }
@@ -386,7 +386,11 @@ new #[Title('Payroll')] class extends Component {
             @if ($canManage)
                     @if (! $run || $run->isDraft())
                         <flux:button icon="calculator" wire:click="calculate" wire:loading.attr="disabled" wire:target="calculate">{{ $run ? 'Calculate again' : 'Calculate payroll' }}</flux:button>
-                        @if ($run && $this->totals['count'])
+                        @if ($run && $this->totals['count'] && today()->lt($run->lockableFrom()))
+                            <flux:tooltip content="Every working day must be over, so all absent days are counted.">
+                                <flux:button variant="primary" icon="lock-closed" disabled>Lock from {{ $run->lockableFrom()->format('j M') }}</flux:button>
+                            </flux:tooltip>
+                        @elseif ($run && $this->totals['count'])
                             <flux:button variant="primary" icon="lock-closed" wire:click="lock" wire:loading.attr="disabled" wire:target="lock"
                                 wire:confirm="Lock {{ $this->monthStart()->format('F Y') }}? It is calculated one last time and the payslips become final.">Lock</flux:button>
                         @endif
@@ -420,7 +424,7 @@ new #[Title('Payroll')] class extends Component {
         @php $until = $run?->isDraft() ? $this->payslips->first()?->notes['days']['counted_until'] ?? null : null; @endphp
         @if ($run?->isDraft() && $this->totals['count'] && $until !== $this->monthStart()->endOfMonth()->toDateString())
             <flux:text class="text-sm text-amber-700 dark:text-amber-400">
-                Attendance is counted up to {{ $until ? \Carbon\CarbonImmutable::parse($until)->format('j M Y') : 'no day yet' }}: absent days after that aren't in yet. Lock after the month ends.
+                Attendance is counted up to {{ $until ? \Carbon\CarbonImmutable::parse($until)->format('j M Y') : 'no day yet' }}: absent days after that aren't in yet. It can be locked from {{ $run->lockableFrom()->format('j M Y') }}.
             </flux:text>
         @endif
 

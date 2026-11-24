@@ -81,6 +81,13 @@ class PayrollCalculator
 
         $out = [];
         foreach ($employees as $e) {
+            // Someone who joins after the month's last working day starts on next month's payroll:
+            // no pay is due, and BPJS for a month without a working day would only cost them.
+            $joined = $e->join_date->toDateString();
+            if ($joined >= $start->toDateString() && ! $e->join_date->lt(PayrollRun::lockableFromFor($start))
+                && ($e->end_date === null || $e->end_date->gt($end))) {
+                continue;
+            }
             $out[$e->id] = $this->one($e, $start, $end, $workingDays, $absent[$e->id] ?? 0.0, $countedUntil,
                 $leave[$e->id] ?? ['unpaid' => 0.0, 'sick' => 0.0, 'sick_days' => 0, 'maternity' => 0],
                 $overtime[$e->id] ?? null, $items->get($e->id) ?? collect(), $previous[$e->id] ?? null, $missingMonths);
@@ -212,7 +219,13 @@ class PayrollCalculator
                 $status, $previous['pph21'] ?? 0, $months);
             $pph21 = $annual['due'];
             $notes['annual'] = $annual + ['months' => $months];   // shown on the payslip
-            $expected = $start->month - max(1, $e->join_date->year === $start->year ? $e->join_date->month : 1) + 1;
+            // Months this person should have a payslip for: from January, or from the join month
+            // (the next month for someone who joined after its last working day).
+            $firstMonth = 1;
+            if ($e->join_date->year === $start->year) {
+                $firstMonth = $e->join_date->month + ($e->join_date->lt(PayrollRun::lockableFromFor($e->join_date)) ? 0 : 1);
+            }
+            $expected = $start->month - $firstMonth + 1;
             if ($months < $expected) {
                 $notes[] = "Only {$months} of the {$expected} months worked this year have a payslip here: earlier pay from before Mini HRIS isn't in the yearly tax.";
             }

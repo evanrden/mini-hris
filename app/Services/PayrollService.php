@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\PayrollItem;
 use App\Models\PayrollRun;
 use App\Models\User;
+use App\Support\WorkTime;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -65,6 +66,16 @@ class PayrollService
     public function lock(PayrollRun $run, User $by): PayrollRun
     {
         $this->mustBeDraft($run, 'locked');
+        // Not before the month's last working day is over: absences after the lock would be
+        // lost (the next month only reads its own days).
+        if (today()->lt($run->lockableFrom())) {
+            $last = $run->lockableFrom()->subDay();
+            while (! WorkTime::isWorkingDay($last) && $last->gt($run->month)) {
+                $last = $last->subDay();
+            }
+            throw ValidationException::withMessages(['run' => "{$run->month->format('F Y')} can be locked from {$run->lockableFrom()->format('j M Y')}, "
+                ."after its last working day ({$last->format('j M')}), so every absent day is counted."]);
+        }
         // Every month of the year from the first payroll here up to this one must be locked
         // first, with no month skipped: the yearly tax (December, a leaver's last month) adds
         // them up.
@@ -128,7 +139,10 @@ class PayrollService
         if (! $run->isLocked()) {
             throw ValidationException::withMessages(['run' => 'Lock the run before marking it paid.']);
         }
-        $date = CarbonImmutable::parse($payDate);
+        $date = CarbonImmutable::parse($payDate)->startOfDay();
+        if ($date->lt($run->month) || $date->gt(today())) {
+            throw ValidationException::withMessages(['payDate' => "Enter the day the money went out: from {$run->month->format('j M Y')} up to today."]);
+        }
         $run->status = PayrollRun::PAID;
         $run->pay_date = $date->toDateString();
         $run->paid_by = $by->id;

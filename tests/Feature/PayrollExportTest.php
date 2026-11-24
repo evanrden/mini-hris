@@ -7,8 +7,10 @@ use App\Models\Employee;
 use App\Models\PayrollRun;
 use App\Models\User;
 use App\Services\PayrollService;
+use App\Support\WorkTime;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 use OpenSpout\Reader\XLSX\Reader;
 use Tests\TestCase;
@@ -48,9 +50,20 @@ class PayrollExportTest extends TestCase
             'bank_account_name' => 'Account Holder', ...$attributes]);
     }
 
-    /** A November run, locked and (optionally) paid. */
+    /** A November run, everyone at work every day, locked on 1 December and (optionally) paid. */
     private function lockedRun(bool $paid = false): PayrollRun
     {
+        $this->travelTo('2026-12-01 09:00');
+        $rows = [];
+        foreach (Employee::pluck('id') as $id) {
+            for ($d = CarbonImmutable::parse('2026-11-01'); $d->month === 11; $d = $d->addDay()) {
+                if (WorkTime::isWorkingDay($d)) {
+                    $date = $d->toDateString();
+                    $rows[] = ['employee_id' => $id, 'date' => $date, 'clock_in' => "{$date} 07:55:00", 'clock_out' => "{$date} 17:05:00"];
+                }
+            }
+        }
+        DB::table('attendances')->insert($rows);
         $service = app(PayrollService::class);
         $run = $service->lock($service->runFor(CarbonImmutable::parse('2026-11-01')), $this->admin);
 
@@ -139,7 +152,7 @@ class PayrollExportTest extends TestCase
         $this->assertSame('\'=HYPERLINK("http://x","pay")', $rows[1][6]);
         $this->assertSame('Gaji Nov 2026', $rows[1][7]);
 
-        Livewire::test('pages::payroll.index')->assertSee('Bank list leaves out 2')->assertSee('Tanpa Rekening (no bank account)')
+        Livewire::withQueryParams(['month' => '2026-11'])->test('pages::payroll.index')->assertSee('Bank list leaves out 2')->assertSee('Tanpa Rekening (no bank account)')
             ->assertSee('Cuti Di Luar Tanggungan (nothing to pay)');
     }
 
@@ -198,6 +211,6 @@ class PayrollExportTest extends TestCase
 
         $this->get(route('payroll.export', [$run->id, 'bpmp-xml']))->assertRedirect()
             ->assertSessionHas('export_error', 'Set the company NPWP (16 digits) as HRIS_COMPANY_NPWP first.');
-        Livewire::test('pages::payroll.index')->assertSee('Coretax file: Set the company NPWP');
+        Livewire::withQueryParams(['month' => '2026-11'])->test('pages::payroll.index')->assertSee('Coretax file: Set the company NPWP');
     }
 }

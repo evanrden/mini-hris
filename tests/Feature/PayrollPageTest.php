@@ -57,8 +57,13 @@ class PayrollPageTest extends TestCase
 
         $page = Livewire::test('pages::payroll.index')->assertSee('No payroll for this month yet.')
             ->call('calculate')
-            ->assertSee('Wiryo Kusumo')->assertSee('Draft')->assertSee('Rp 9.000.000');
+            ->assertSee('Wiryo Kusumo')->assertSee('Draft')->assertSee('Rp 9.000.000')
+            ->assertSee('Lock from 1 Dec')->assertDontSeeHtml('wire:click="lock"');   // 10 Nov: the month isn't over
+        $page->call('lock');   // refused (the message is a toast; PayrollReview6 tests it)
         $this->assertSame(PayrollRun::DRAFT, PayrollRun::first()->status);
+
+        $this->travelTo('2026-12-01 09:00');
+        $page = Livewire::withQueryParams(['month' => '2026-11'])->test('pages::payroll.index')->assertSeeHtml('wire:click="lock"');
 
         $page->call('lock')->assertSee('the payslips are final');
         $this->assertSame(PayrollRun::LOCKED, PayrollRun::first()->status);
@@ -67,18 +72,21 @@ class PayrollPageTest extends TestCase
 
     public function test_only_an_admin_unlocks_with_a_reason_and_paid_is_final(): void
     {
+        $this->travelTo('2026-12-01 09:00');
         $this->employee();
         $admin = $this->admin();
         app(PayrollService::class)->lock(app(PayrollService::class)->runFor(CarbonImmutable::parse('2026-11-01')), $admin);
         $this->actingAs($admin);
 
-        Livewire::test('pages::payroll.index')->assertSeeHtml('wire:click="openUnlock"')
+        Livewire::withQueryParams(['month' => '2026-11'])->test('pages::payroll.index')->assertSeeHtml('wire:click="openUnlock"')
             ->call('openUnlock')->set('unlockReason', 'no')->call('unlock')->assertHasErrors('unlockReason')
             ->set('unlockReason', 'Bonus was missing')->call('unlock')->assertHasNoErrors();
         $this->assertSame(PayrollRun::DRAFT, PayrollRun::first()->status);
 
         $run = app(PayrollService::class)->lock(PayrollRun::first(), $admin);
-        Livewire::test('pages::payroll.index')->call('openPaid')->set('payDate', '2026-11-25')->call('markPaid')->assertHasNoErrors()
+        Livewire::withQueryParams(['month' => '2026-11'])->test('pages::payroll.index')->call('openPaid')->set('payDate', '2026-12-02')->call('markPaid')
+            ->assertHasErrors('payDate');   // not in the future
+        Livewire::withQueryParams(['month' => '2026-11'])->test('pages::payroll.index')->call('openPaid')->set('payDate', '2026-11-25')->call('markPaid')->assertHasNoErrors()
             ->assertSee('Paid on 25 Nov 2026')->assertDontSee('Calculate again');
         $this->assertSame(PayrollRun::PAID, $run->fresh()->status);
     }
@@ -105,12 +113,13 @@ class PayrollPageTest extends TestCase
 
     public function test_an_item_for_a_locked_month_is_refused(): void
     {
+        $this->travelTo('2026-12-01 09:00');
         $e = $this->employee();
         $admin = $this->admin();
         app(PayrollService::class)->lock(app(PayrollService::class)->runFor(CarbonImmutable::parse('2026-11-01')), $admin);
         $this->actingAs($admin);
 
-        Livewire::test('pages::payroll.index')->call('openItem', $e->id)->set('type', 'bonus')->set('amount', '100000')
+        Livewire::withQueryParams(['month' => '2026-11'])->test('pages::payroll.index')->call('openItem', $e->id)->set('type', 'bonus')->set('amount', '100000')
             ->set('note', 'Late bonus')->call('saveItem');
         $this->assertSame(0, PayrollItem::count());
     }

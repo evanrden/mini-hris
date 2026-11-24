@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\HasPlainDates;
+use App\Support\WorkTime;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Casts\Attribute;
@@ -94,6 +95,26 @@ class PayrollRun extends Model
     public function statusLabel(): string
     {
         return self::STATUSES[$this->status] ?? $this->status;
+    }
+
+    /**
+     * The first day the month can be locked: the day after its last working day, so every
+     * absent day is counted (the attendance recap counts up to yesterday).
+     */
+    public function lockableFrom(): CarbonImmutable
+    {
+        return self::lockableFromFor($this->month);
+    }
+
+    public static function lockableFromFor(CarbonImmutable $month): CarbonImmutable
+    {
+        $start = $month->startOfMonth();
+        $last = $start->endOfMonth()->startOfDay();
+        while ($last->gt($start) && ! WorkTime::isWorkingDay($last)) {
+            $last = $last->subDay();
+        }
+
+        return $last->addDay();
     }
 
     /** Add a line to the run's history: who did what, and why. */

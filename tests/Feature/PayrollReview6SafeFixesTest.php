@@ -58,6 +58,7 @@ class PayrollReview6SafeFixesTest extends TestCase
 
     public function test_a_month_without_a_run_cannot_be_skipped_when_locking(): void
     {
+        $this->travelTo('2027-01-04 09:00');
         $this->employee();
         $this->service()->lock($this->service()->runFor(CarbonImmutable::parse('2026-10-01')), $this->admin);
         $december = $this->service()->calculate(CarbonImmutable::parse('2026-12-01'), $this->admin);
