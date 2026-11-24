@@ -7,6 +7,7 @@ use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\PayrollItem;
 use App\Models\PayrollRun;
+use App\Models\TaxOpeningBalance;
 use App\Support\PayrollRules;
 use App\Support\WorkTime;
 use Carbon\CarbonImmutable;
@@ -82,6 +83,8 @@ class PayrollCalculator
         $leave = $this->leaveCuts($ids, $start, $end);
         $previous = $this->previousPayslips($ids, $start);
         $missingMonths = $this->monthsWithoutLockedRun($start);
+        $coveredBefore = TaxOpeningBalance::where('year', $start->year)->where('from_month', '<=', $start->month)
+            ->where('to_month', '>=', $start->month)->whereIn('employee_id', $ids)->pluck('employee_id')->flip();
 
         $workingDays = [];
         for ($d = $start; $d->lte($end); $d = $d->addDay()) {
@@ -102,6 +105,9 @@ class PayrollCalculator
             $out[$e->id] = $this->one($e, $start, $end, $workingDays, $absent[$e->id] ?? 0.0, $countedUntil,
                 $leave[$e->id] ?? ['unpaid' => 0.0, 'sick' => 0.0, 'sick_days' => 0, 'maternity' => 0],
                 $overtime[$e->id] ?? null, $items->get($e->id) ?? collect(), $previous[$e->id] ?? null, $missingMonths, $late[$e->id] ?? []);
+            if ($coveredBefore->has($e->id)) {
+                $out[$e->id]['payslip']['notes']['warnings'][] = "{$start->format('F')} is also in the tax before Mini HRIS: shorten that record, or the yearly tax counts the month twice.";
+            }
         }
 
         return $out;
@@ -112,7 +118,7 @@ class PayrollCalculator
      * @param  array{unpaid: float, sick: float, sick_days: int, maternity: int}  $leave
      * @param  array<string, mixed>|null  $overtime
      * @param  Collection<int, PayrollItem>  $items
-     * @param  array{tax_gross: int, pph21: int, pension: int, months: int, status: string}|null  $previous
+     * @param  array{tax_gross: int, pph21: int, pension: int, months: int, status: ?string}|null  $previous
      * @param  list<string>  $missingMonths
      * @param  list<array{month: CarbonImmutable, ids: list<int>, paid: int, units: float, amount: int}>  $late
      * @return Result
@@ -225,7 +231,7 @@ class PayrollCalculator
         $ownStatus = PayrollRules::taxStatus($e->ptkp_status, $e->gender, $e->husband_no_income);
         $status = $previous['status'] ?? $ownStatus;
         if ($status !== $e->ptkp_status && ! $intern) {
-            $notes[] = $previous && $previous['status'] !== $ownStatus
+            $notes[] = isset($previous['status']) && $previous['status'] !== $ownStatus
                 ? "Taxed as {$status}: the PTKP status is fixed on 1 January (PMK 168/2023 Pasal 9(4))."
                 : "Taxed as {$status}: a married woman's PTKP covers only herself unless she shows that her husband has no income (PMK 168/2023 Pasal 9(2)-(3)).";
         }
@@ -242,15 +248,13 @@ class PayrollCalculator
                 $status, $previous['pph21'] ?? 0, $months);
             $pph21 = $annual['due'];
             $notes['annual'] = $annual + ['months' => $months];   // shown on the payslip
-            // Months this person should have a payslip for: from January, or from the join month
-            // (the next month for someone who joined after its last working day).
-            $firstMonth = 1;
-            if ($e->join_date->year === $start->year) {
-                $firstMonth = $e->join_date->month + ($e->join_date->lt(PayrollRun::lockableFromFor($e->join_date)) ? 0 : 1);
-            }
-            $expected = $start->month - $firstMonth + 1;
+            // Months this person should have a payslip (or "tax before Mini HRIS") for.
+            $expected = $start->month - (TaxOpeningBalances::firstMonth($e, $start->year) ?? $start->month) + 1;
             if ($months < $expected) {
-                $notes[] = "Only {$months} of the {$expected} months worked this year have a payslip here: earlier pay from before Mini HRIS isn't in the yearly tax.";
+                $missing = $expected - $months;
+                $notes[] = "{$missing} of the {$expected} months worked this year ".($missing === 1 ? 'is' : 'are').' not in the yearly tax: enter their pay and tax under Payroll > Tax before Mini HRIS.'
+                    .($pph21 < 0 ? ' The refund is held back until then.' : '');
+                $pph21 = max(0, $pph21);   // a refund worked out from part of the year would be wrong
             }
         } else {
             $method = 'ter';
@@ -405,7 +409,7 @@ class PayrollCalculator
      * This year's earlier payslips (not interns'), for the yearly calculation.
      *
      * @param  list<int>  $ids
-     * @return array<int, array{tax_gross: int, pph21: int, pension: int, months: int, status: string}>
+     * @return array<int, array{tax_gross: int, pph21: int, pension: int, months: int, status: ?string}>
      */
     private function previousPayslips(array $ids, CarbonImmutable $start): array
     {
@@ -430,6 +434,15 @@ class PayrollCalculator
             $out[$id]['pph21'] += (int) $r->pph21;
             $out[$id]['pension'] += (int) ($pension[$r->id] ?? 0);
             $out[$id]['months']++;
+        }
+
+        // The months before Mini HRIS ran this person's payroll ("Tax before Mini HRIS").
+        foreach (TaxOpeningBalance::where('year', $start->year)->where('to_month', '<', $start->month)->whereIn('employee_id', $ids)->get() as $o) {
+            $out[$o->employee_id] ??= ['tax_gross' => 0, 'pph21' => 0, 'pension' => 0, 'months' => 0, 'status' => null];
+            $out[$o->employee_id]['tax_gross'] += $o->tax_gross;
+            $out[$o->employee_id]['pph21'] += $o->pph21;
+            $out[$o->employee_id]['pension'] += $o->pension;
+            $out[$o->employee_id]['months'] += $o->months();
         }
 
         return $out;

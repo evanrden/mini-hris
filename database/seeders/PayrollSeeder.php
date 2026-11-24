@@ -6,7 +6,10 @@ use App\Models\Employee;
 use App\Models\PayrollRun;
 use App\Models\User;
 use App\Services\PayrollService;
+use App\Services\TaxOpeningBalances;
+use App\Support\PayrollRules;
 use App\Support\WorkTime;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Seeder;
 use Illuminate\Validation\ValidationException;
 
@@ -30,6 +33,7 @@ class PayrollSeeder extends Seeder
         $thisMonth = today()->toImmutable()->startOfMonth();
         $lastMonth = $thisMonth->subMonthNoOverflow();
 
+        $this->taxBeforeMiniHris($lastMonth, $hr);
         $run = $service->lock($service->runFor($lastMonth), $hr);
         $payDay = $lastMonth->endOfMonth()->startOfDay();
         while (! WorkTime::isWorkingDay($payDay)) {
@@ -54,5 +58,41 @@ class PayrollSeeder extends Seeder
             }
         }
         $service->calculate($thisMonth, $hr);
+    }
+
+    /**
+     * The demo company started using Mini HRIS last month: the months of that year before it
+     * were paid by the old payroll. Their pay and TER tax, worked out with the same rules, go in
+     * as "tax before Mini HRIS", so December's (and a leaver's) yearly tax covers the whole year.
+     */
+    private function taxBeforeMiniHris(CarbonImmutable $firstMonth, User $hr): void
+    {
+        $year = $firstMonth->year;
+        $minWage = (int) config('hris.min_wage');
+        $service = app(TaxOpeningBalances::class);
+        foreach (Employee::where('employment_status', '!=', 'intern')->get() as $e) {
+            $from = TaxOpeningBalances::firstMonth($e, $year);
+            $to = $firstMonth->month - 1;
+            if ($e->end_date && $e->end_date->year === $year) {
+                $to = min($to, $e->end_date->month);
+            }
+            if ($from === null || $from > $to || ($e->end_date && $e->end_date->year < $year)) {
+                continue;
+            }
+            $gross = $pension = $tax = 0;
+            $status = PayrollRules::taxStatus($e->ptkp_status, $e->gender, $e->husband_no_income);
+            for ($m = $from; $m <= $to; $m++) {
+                $month = CarbonImmutable::create($year, $m, 1)->format('Y-m');
+                $wage = $e->base_salary + $e->fixed_allowance;
+                $jp = PayrollRules::jp($e->birth_date, $e->join_date, $e->jp_deferred, $month)['due'];
+                $bpjs = PayrollRules::bpjs($wage, $month, $minWage, false, $jp);
+                $monthGross = $wage + $bpjs['employer']['jkk'] + $bpjs['employer']['jkm'] + $bpjs['employer']['kes'];
+                $gross += $monthGross;
+                $pension += $bpjs['employee']['jht'] + $bpjs['employee']['jp'];
+                $tax += PayrollRules::terTax($status, $monthGross);
+            }
+            $service->save(['employee_id' => $e->id, 'year' => $year, 'from_month' => $from, 'to_month' => $to, 'tax_gross' => $gross,
+                'pension' => $pension, 'pph21' => $tax, 'note' => 'From the payroll before Mini HRIS (demo data)'], $hr);
+        }
     }
 }

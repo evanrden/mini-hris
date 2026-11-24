@@ -63,10 +63,14 @@ the 2026 labour and tax rules. That research is in [`docs/research`](docs/resear
   leave at a 21st of the wage (PP 36/2021 Pasal 17), long sickness at 75/50/25% and maternity
   months 5-6 at 75% (UU 27/2026), approved overtime, plus THR, bonuses and deductions HR adds
   (only the kinds PP 36 Pasal 63 allows, at most half the pay).
-- BPJS on the monthly wage with the JP cap of that month; PPh 21 by TER, with the yearly
+- BPJS on the monthly wage with the JP cap of that month, and no JP after the JP pension age
+  (PP 45/2015: 59 in 2025-2027) unless the employee put the pension off; PPh 21 by TER, with the yearly
   calculation in December and in a leaver's last month (PMK 168/2023), interns at the Pasal 17
   rate, a married woman on her own PTKP unless her husband has no income, and unused annual
   leave paid out on exit with its final tax (PP 68/2009).
+- A company that starts mid-year enters each person's pay and tax of the months before
+  ("Tax before Mini HRIS"), so December's yearly tax covers the whole year; until then no refund
+  is paid.
 - Each payslip shows how every line was worked out and why the payroll needs a second look
   (a basic wage under 75%, missing months, deductions over the limit). PDF download.
 - Files for a locked month: payroll summary with totals per department, the bank transfer list
@@ -139,7 +143,7 @@ A few decisions worth knowing about:
   (`LeaveCalendar`), so the attendance page, the dashboard and the recap agree; overtime pay is
   calculated from the attendance when it's needed, so a late import of the scans is included.
 
-Checks: 473 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
+Checks: 487 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
 Actions runs every test on both SQLite and PostgreSQL. The legal rules each have tests with
 worked examples, and the tests were checked by planting bugs to make sure they fail.
 
@@ -211,6 +215,8 @@ tests on PostgreSQL.
 ## What's next
 
 - The yearly Coretax slips (BPA1, and BP21 for interns and leave payouts)
+- An attendance cut-off (e.g. the 20th) for companies that pay before the month ends
+- Income from a previous employer in the yearly tax (needs that employer's bukti potong)
 - Severance (uang pesangon) by the reason for leaving
 - Time zones per site (WIB, WITA, WIT) for estates outside Jakarta
 - Indonesian language

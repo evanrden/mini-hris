@@ -113,7 +113,7 @@ class PayrollMonthEndTest extends TestCase
         // December's yearly tax expects November and December only.
         $december = $this->service()->calculate(CarbonImmutable::parse('2026-12-01'), $this->admin)->payslips()->first();
         $this->assertSame(2, $december->notes['annual']['months']);
-        $this->assertEmpty(array_filter($december->notes['warnings'], fn (string $w) => str_starts_with($w, 'Only ')));
+        $this->assertEmpty(array_filter($december->notes['warnings'], fn (string $w) => str_contains($w, 'not in the yearly tax')));
     }
 
     public function test_a_joiner_on_the_last_working_day_is_paid_for_it(): void

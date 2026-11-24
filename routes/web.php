@@ -21,6 +21,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::livewire('overtime', 'pages::overtime.index')->name('overtime.index');
     // Payroll is salary data (UU PDP): HR and admin only, never the viewer login.
     Route::livewire('payroll', 'pages::payroll.index')->middleware('can:view-salary')->name('payroll.index');
+    Route::livewire('payroll/tax-before', 'pages::payroll.tax-before')->middleware('can:view-salary')->name('payroll.tax-before');
     Route::livewire('payroll/payslips/{payslip}', 'pages::payroll.payslip')->whereNumber('payslip')->middleware('can:view-salary')->name('payroll.payslip');
     Route::get('payroll/{run}/export/{kind}', PayrollExportController::class)->whereNumber('run')->whereIn('kind', PayrollExportController::KINDS)
         ->middleware(['can:view-salary', 'throttle:payroll-files'])->name('payroll.export');

@@ -342,8 +342,11 @@ new #[Title('Payroll')] class extends Component {
             <flux:heading size="xl" level="1">Payroll</flux:heading>
             <flux:text class="mt-1">Penggajian: one run per month, from the attendance, leave and overtime. PPh 21 by TER, BPJS on the monthly wage.</flux:text>
         </div>
-        <div class="w-44">
-            <flux:input wire:model.live="month" type="month" aria-label="Month" />
+        <div class="flex items-end gap-3">
+            <flux:button size="sm" variant="ghost" icon="clock" :href="route('payroll.tax-before', ['year' => $this->monthStart()->year])" wire:navigate>Tax before Mini HRIS</flux:button>
+            <div class="w-44">
+                <flux:input wire:model.live="month" type="month" aria-label="Month" />
+            </div>
         </div>
     </div>
 
