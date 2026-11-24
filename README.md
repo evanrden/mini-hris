@@ -80,6 +80,12 @@ the 2026 labour and tax rules. That research is in [`docs/research`](docs/resear
   (CSV), BPJS contributions per programme, and the Coretax e-Bupot 21 BPMP as the XML Coretax
   imports (and as the official converter's Excel sheet), listing who is left out and why.
 
+| Payroll for a month | A payslip, line by line |
+|---|---|
+| ![Payroll](docs/screenshots/payroll.png) | ![Payslip](docs/screenshots/payslip.png) |
+| **Leave requests** | **Overtime requests** |
+| ![Leave](docs/screenshots/leave.png) | ![Overtime](docs/screenshots/overtime.png) |
+
 **Monthly recap (rekap absensi)**
 - One row per employee: working days, present, times late and minutes, absent, leave, sick,
   permission, hours, overtime and the attendance rate.
@@ -106,6 +112,8 @@ the 2026 labour and tax rules. That research is in [`docs/research`](docs/resear
   numbers, leave reasons or doctor's letters (personal data under UU PDP 27/2022). Payslips show
   only the last 4 digits of a bank account.
 - Every action that changes data is checked on the server, not only by hiding a button.
+- The demo data is the same on every fresh seed (a fixed random seed), so these screenshots match
+  a new install; only the dates follow today.
 
 | Monthly recap | Holiday calendar |
 |---|---|

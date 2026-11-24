@@ -46,7 +46,7 @@ class EmployeeSeeder extends Seeder
             $factory->create([
                 'employee_number' => sprintf('EMP-%04d', $i),
                 'machine_pin' => (string) $i,
-                'department_id' => $departments->random()->id,
+                'department_id' => fake()->randomElement($departments->all())->id,   // seeded, unlike Collection::random()
                 ...$special,
             ]);
         }

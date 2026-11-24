@@ -6,6 +6,7 @@ use App\Models\Department;
 use App\Models\Employee;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Factories\Factory;
+use Illuminate\Support\Str;
 
 /**
  * @extends Factory<Employee>
@@ -31,7 +32,7 @@ class EmployeeFactory extends Factory
         return [
             'employee_number' => sprintf('EMP-%04d', $this->faker->unique()->numberBetween(1, 9999)),
             'name' => $name,
-            'email' => $this->faker->unique()->userName().'@mini-hris.test',
+            'email' => self::emailFor($name),
             'phone' => '08'.$this->faker->numerify('##########'),
             'department_id' => Department::factory(),
             'position' => $this->faker->randomElement(['Staff', 'Senior Staff', 'Supervisor', 'Officer', 'Analyst', 'Specialist']),
@@ -70,6 +71,24 @@ class EmployeeFactory extends Factory
                 default => null,
             },
         ];
+    }
+
+    /** @var array<string, true> addresses handed out in this process */
+    private static array $emails = [];
+
+    /** "Sari Jasmin Mandasari M.Farm" -> sari.mandasari@mini-hris.test (titles left out), numbered when taken. */
+    public static function emailFor(string $name): string
+    {
+        $words = array_values(array_filter(preg_split('/\s+/', trim($name)) ?: [], fn (string $w) => ! str_contains($w, '.')));
+        $parts = count($words) > 1 ? [$words[0], end($words)] : ($words ?: ['employee']);
+        $base = implode('.', array_map(fn (string $w) => strtolower((string) preg_replace('/[^A-Za-z]/', '', Str::ascii($w))), $parts));
+        $email = $base;
+        for ($i = 2; isset(self::$emails[$email]); $i++) {
+            $email = $base.$i;
+        }
+        self::$emails[$email] = true;
+
+        return $email.'@mini-hris.test';
     }
 
     /** A NIK whose birth-date part matches (women: day + 40), like a real KTP. Fake data only. */

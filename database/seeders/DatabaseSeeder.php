@@ -30,6 +30,10 @@ class DatabaseSeeder extends Seeder
             return;
         }
 
+        // The same demo company on every fresh seed, so the README's screenshots and numbers match
+        // what someone gets after setting it up (dates still follow today).
+        fake()->seed(2026);
+
         // Demo logins. The factory sets the password to "password".
         User::factory()->admin()->create([
             'name' => 'Evan Arden Goenawan',
