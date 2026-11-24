@@ -196,7 +196,11 @@ class PayrollCalculator
         if ($intern && $minWage === 0) {
             $notes[] = 'BPJS for interns should be on the lowest wage for the same job (Permenaker 5/2021 Pasal 45): set HRIS_MIN_WAGE.';
         }
-        $bpjs = PayrollRules::bpjs($bpjsWage, $start->format('Y-m'), $minWage, $intern);
+        $jp = PayrollRules::jp($e->birth_date, $e->join_date, $e->jp_deferred, $start->format('Y-m'));
+        if (! $intern && $jp['note']) {
+            $notes[] = $jp['note'];
+        }
+        $bpjs = PayrollRules::bpjs($bpjsWage, $start->format('Y-m'), $minWage, $intern, $jp['due']);
         $bpjsBasis = $rp($bpjsWage);
         foreach (['jht' => ['BPJS JHT', '2%'], 'jp' => ['BPJS JP', '1%'], 'kes' => ['BPJS Kesehatan', '1%']] as $code => [$label, $pct]) {
             $base = $code === 'kes' ? $rp($bpjs['kes_base']) : ($code === 'jp' ? $rp($bpjs['jp_base']) : $bpjsBasis);

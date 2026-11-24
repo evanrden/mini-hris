@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use Carbon\CarbonImmutable;
 use InvalidArgumentException;
 use LogicException;
 
@@ -270,7 +271,7 @@ final class PayrollRules
      * @param  int  $kesFloor  the UMK/UMP: the BPJS Kesehatan base can't be lower (0 = none)
      * @return array{employer: array<string, int>, employee: array<string, int>, kes_base: int, jp_base: int}
      */
-    public static function bpjs(int $wage, string $month, int $kesFloor = 0, bool $intern = false): array
+    public static function bpjs(int $wage, string $month, int $kesFloor = 0, bool $intern = false, bool $jp = true): array
     {
         $pct = fn (int $base, int $rate) => intdiv($base * $rate * 2 + 100_000, 200_000);   // half-up
 
@@ -279,7 +280,7 @@ final class PayrollRules
             return ['employer' => $employer, 'employee' => [], 'kes_base' => 0, 'jp_base' => 0];
         }
 
-        $jpBase = min($wage, self::jpCap($month));
+        $jpBase = $jp ? min($wage, self::jpCap($month)) : 0;   // no JP after the pension age (self::jp())
         $kesBase = min(max($wage, $kesFloor), self::KES_CAP);
         $kesTotal = $pct($kesBase, self::KES_TOTAL);
         $kesEmployee = $pct($kesBase, self::KES_EE);
@@ -290,6 +291,58 @@ final class PayrollRules
             'kes_base' => $kesBase,
             'jp_base' => $jpBase,
         ];
+    }
+
+    // --------------------------------------------------------------------- JP pension age
+
+    /** The JP pension age in a year: 56, 57 from 2019, +1 every 3 years, at most 65 (PP 45/2015 Pasal 15). */
+    public static function jpPensionAge(int $year): int
+    {
+        return $year < 2019 ? 56 : min(65, 57 + intdiv($year - 2019, 3));
+    }
+
+    /**
+     * Whether JP is charged in a month, and what the payslip says about it (docs/research/17 §7).
+     * The pension month is the birthday month of the first year the person is at least that
+     * year's pension age (as BPJS's SIPP and CATAPA count it). JP is charged up to and including
+     * it; with a deferral (Pasal 15(4)) up to 36 months more. Someone who joins less than a month
+     * before it, or after it, can't be registered for JP (Permenaker 29/2015 Pasal 5).
+     *
+     * @return array{due: bool, note: ?string}
+     */
+    public static function jp(?CarbonImmutable $birth, CarbonImmutable $join, bool $deferred, string $month): array
+    {
+        if ($birth === null) {
+            return ['due' => true, 'note' => null];
+        }
+        $year = max($birth->year, 2015);
+        while ($year - $birth->year < self::jpPensionAge($year)) {
+            $year++;
+        }
+        $age = self::jpPensionAge($year);
+        $pension = CarbonImmutable::create($year, $birth->month, 1)->startOfDay();
+        $at = $pension->format('F Y');
+        $m = CarbonImmutable::parse($month.'-01')->startOfDay();
+
+        if ($join->startOfDay()->gte($pension->subMonthNoOverflow())) {
+            return ['due' => false, 'note' => "No BPJS JP: joined less than a month before the JP pension age of {$age} ({$at}), so JP can't be registered (Permenaker 29/2015 Pasal 5)."];
+        }
+        $last = $deferred ? $pension->addMonthsNoOverflow(36) : $pension;
+        if ($m->gt($last)) {
+            return ['due' => false, 'note' => $deferred
+                ? "No BPJS JP: the pension could be put off for at most 3 years after the JP pension age of {$age} ({$at}) (PP 45/2015 Pasal 15(4))."
+                : "No BPJS JP: past the JP pension age of {$age} ({$at}) (PP 45/2015 Pasal 15, Permenaker 29/2015 Pasal 18(5))."];
+        }
+        if ($m->eq($last)) {
+            return ['due' => true, 'note' => $deferred
+                ? 'Last BPJS JP contribution: 3 years after the JP pension age, the longest the pension can be put off (PP 45/2015 Pasal 15(4)).'
+                : "Last BPJS JP contribution: the JP pension age of {$age} is reached in {$at} (PP 45/2015 Pasal 15)."];
+        }
+        if ($deferred && $m->gte($pension)) {
+            return ['due' => true, 'note' => "BPJS JP goes on after the pension age at the employee's choice, until they stop work or {$last->format('F Y')} (PP 45/2015 Pasal 15(4))."];
+        }
+
+        return ['due' => true, 'note' => null];
     }
 
     // --------------------------------------------------------------------- Day rate

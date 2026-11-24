@@ -57,6 +57,8 @@ new #[Title('Employees')] class extends Component {
     public string $fixed_allowance = '0';
     public string $ptkp_status = 'TK/0';
     public bool $husband_no_income = false;
+
+    public bool $jp_deferred = false;
     public string $probation_end_date = '';
     public string $contract_end_date = '';
 
@@ -166,6 +168,7 @@ new #[Title('Employees')] class extends Component {
         $this->fixed_allowance = (string) $e->fixed_allowance;
         $this->ptkp_status = $e->ptkp_status;
         $this->husband_no_income = $e->husband_no_income;
+        $this->jp_deferred = $e->jp_deferred;
         $this->probation_end_date = (string) $e->probation_end_date?->toDateString();
         $this->contract_end_date = (string) $e->contract_end_date?->toDateString();
         $this->gender = (string) $e->gender;
@@ -238,6 +241,7 @@ new #[Title('Employees')] class extends Component {
             'fixed_allowance' => ['required', 'integer', 'min:0', 'max:1000000000'],
             'ptkp_status' => ['required', Rule::in(Employee::PTKP)],
             'husband_no_income' => ['boolean'],
+            'jp_deferred' => ['boolean'],
             'probation_end_date' => ['nullable', 'date_format:Y-m-d'],
             'contract_end_date' => ['nullable', 'date_format:Y-m-d'],
             'gender' => ['nullable', Rule::in(array_keys(Employee::GENDERS))],
@@ -473,7 +477,7 @@ new #[Title('Employees')] class extends Component {
     {
         $this->reset([
             'editingId', 'employee_number', 'machine_pin', 'name', 'email', 'phone', 'department_id', 'position',
-            'employment_status', 'join_date', 'end_date', 'base_salary', 'fixed_allowance', 'ptkp_status', 'husband_no_income',
+            'employment_status', 'join_date', 'end_date', 'base_salary', 'fixed_allowance', 'ptkp_status', 'husband_no_income', 'jp_deferred',
             'probation_end_date', 'contract_end_date', 'gender', 'birth_date', 'nik', 'npwp', 'bpjs_kesehatan_no', 'bpjs_ketenagakerjaan_no',
             'bank_name', 'bank_account_number', 'bank_account_name',
         ]);
@@ -662,6 +666,10 @@ new #[Title('Employees')] class extends Component {
                 @endif
                 <flux:input wire:model="bpjs_kesehatan_no" label="BPJS Kesehatan number" inputmode="numeric" maxlength="20" placeholder="13 digits" />
                 <flux:input wire:model="bpjs_ketenagakerjaan_no" label="BPJS Ketenagakerjaan (KPJ)" inputmode="numeric" maxlength="20" placeholder="11 digits" />
+                <div class="sm:col-span-2">
+                    <flux:checkbox wire:model="jp_deferred" label="Keeps paying BPJS JP after the JP pension age"
+                        description="Only if the employee chose to take the pension when they stop work, at most 3 years after the pension age (PP 45/2015 Pasal 15(4)), and told BPJS a month before it. Otherwise JP stops after the birthday month of the year they reach it." />
+                </div>
             </div>
 
             <flux:heading size="sm" class="border-b border-zinc-200 pb-1 dark:border-zinc-700">Salary payment</flux:heading>
