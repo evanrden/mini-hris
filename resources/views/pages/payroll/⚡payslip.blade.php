@@ -113,10 +113,14 @@ new #[Title('Payslip')] class extends Component {
     <div class="grid gap-6 md:grid-cols-2">
         <flux:card class="space-y-2">
             <flux:heading>Paid by the company on top</flux:heading>
-            @foreach ($employer as $l)
+            @forelse ($employer as $l)
                 <div class="flex justify-between text-sm"><span>{{ $l->label }}</span><span class="tabular-nums">{{ $rp($l->amount) }}</span></div>
-            @endforeach
-            <flux:text class="text-xs">JKK, JKM and BPJS Kesehatan count in the PPh 21 gross (PMK 168/2023 Pasal 5).</flux:text>
+            @empty
+                <flux:text class="text-sm">None this month{{ $p->settlement_for ? ': a final settlement has no BPJS' : '' }}.</flux:text>
+            @endforelse
+            @if ($employer->isNotEmpty())
+                <flux:text class="text-xs">JKK, JKM and BPJS Kesehatan count in the PPh 21 gross (PMK 168/2023 Pasal 5).</flux:text>
+            @endif
         </flux:card>
 
         <flux:card class="space-y-2">

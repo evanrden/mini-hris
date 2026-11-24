@@ -95,6 +95,11 @@ class PayrollLateExitTest extends TestCase
         $this->assertStringContainsString('The last tax period stays September 2026 (PMK 168/2023 Pasal 1 and 15): in Coretax, cancel September\'s BPMP for this person, issue the BPA1 for January to September and correct September\'s SPT Masa. A refund was due by the end of October 2026',
             implode(' ', $p->notes['warnings']));
 
+        $this->assertStringContainsString('was recorded after September 2026 was paid.', implode(' ', $p->notes['warnings']));
+        $this->actingAs($this->admin);
+        Livewire::test('pages::payroll.payslip', ['payslip' => $p->id])->assertSee('None this month: a final settlement has no BPJS.')
+            ->assertDontSee('JKK, JKM and BPJS Kesehatan count in the PPh 21 gross');
+
         // Locked in October: the Coretax file leaves it out with the reason, and November doesn't settle it again.
         config(['hris.company_npwp' => '0123456789012345']);
         $october = $this->service()->lock($p->run, $this->admin);

@@ -231,7 +231,7 @@ class PayrollCalculator
         } else {
             $add('deduction', 'pph21_correction', "PPh 21 still due for {$exit} (recalculated as the last month)", $due, "Yearly calculation, {$months} months");
         }
-        $notes[] = "{$e->name}'s last working day (".CarbonImmutable::parse($last)->format('j M Y').") was recorded after {$exit} was {$exitRun->statusLabel()}. "
+        $notes[] = "{$e->name}'s last working day (".CarbonImmutable::parse($last)->format('j M Y').") was recorded after {$exit} was ".strtolower($exitRun->statusLabel()).'. '
             ."The last tax period stays {$exit} (PMK 168/2023 Pasal 1 and 15): in Coretax, cancel {$exitMonth->format('F')}'s BPMP for this person, "
             ."issue the BPA1 for January to {$exitMonth->format('F')} and correct {$exitMonth->format('F')}'s SPT Masa. A refund was due by the end of "
             .$exitMonth->addMonth()->format('F Y').' (Pasal 21(1)).';

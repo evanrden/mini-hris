@@ -398,9 +398,9 @@ new #[Title('Overtime')] class extends Component {
                                     <div class="mt-0.5 max-w-48 truncate text-xs text-zinc-500">{{ $r->status === 'rejected' ? 'Rejected' : 'Approved' }} by {{ $r->decider->name }}</div>
                                 @endif
                                 @if ($r->payrollRun)
-                                    <div class="mt-0.5 text-xs text-zinc-500">On the {{ $r->payrollRun->month->format('F Y') }} payroll</div>
+                                    <div class="mt-0.5 max-w-48 text-xs whitespace-normal text-zinc-500">On the {{ $r->payrollRun->month->format('F Y') }} payroll</div>
                                 @elseif ($r->isApproved() && isset($this->closedMonths[$r->date->format('Y-m')]))
-                                    <div class="mt-0.5 text-xs text-amber-700 dark:text-amber-400">Approved after {{ $r->date->format('F') }} was locked: paid with the next open month</div>
+                                    <div class="mt-0.5 max-w-48 text-xs whitespace-normal text-amber-700 dark:text-amber-400">Approved after {{ $r->date->format('F') }} was locked: paid with the next open month</div>
                                 @endif
                                 @if ($r->canceller)
                                     <div class="max-w-48 truncate text-xs text-zinc-500">Cancelled by {{ $r->canceller->name }}{{ $r->cancelled_at ? ', '.$r->cancelled_at->format('j M') : '' }}</div>
