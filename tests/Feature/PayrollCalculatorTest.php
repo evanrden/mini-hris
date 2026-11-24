@@ -332,7 +332,7 @@ class PayrollCalculatorTest extends TestCase
             $this->service()->unlock($october->fresh(), $this->hr, 'Wrong overtime');
             $this->fail('October was unlocked under a locked November.');
         } catch (ValidationException $ex) {
-            $this->assertStringContainsString('November 2026 is Locked', $ex->getMessage());
+            $this->assertStringContainsString('November 2026 is locked', $ex->getMessage());
         }
         $this->service()->unlock($november->fresh(), $this->hr, 'Wrong overtime');
         $this->assertSame(PayrollRun::DRAFT, $november->fresh()->status);

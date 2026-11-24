@@ -97,6 +97,12 @@ class PayrollRun extends Model
         return self::STATUSES[$this->status] ?? $this->status;
     }
 
+    /** The status inside a sentence: "October 2026 is locked". */
+    public function statusWord(): string
+    {
+        return strtolower($this->statusLabel());
+    }
+
     /**
      * The first day the month can be locked: the day after its last working day, so every
      * absent day is counted (the attendance recap counts up to yesterday).

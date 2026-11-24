@@ -31,6 +31,8 @@ use Illuminate\Support\Facades\DB;
  *
  * @phpstan-type Line array{kind: string, code: string, label: string, amount: int, basis: ?string, taxable: bool, a1_bucket: ?string}
  * @phpstan-type Result array{employee: Employee, payslip: array<string, mixed>, lines: list<Line>}
+ * @phpstan-type Previous array{tax_gross: int, pph21: int, pension: int, months: int, status: ?string, intern_months: int, overlap: ?string}
+ * @phpstan-type LateOvertime array{month: CarbonImmutable, ids: list<int>, paid: int, units: float, amount: int, late: bool}
  */
 class PayrollCalculator
 {
@@ -116,23 +118,36 @@ class PayrollCalculator
      * Overtime is part of the wage, due on the agreed payday (PP 36/2021 Pasal 55): paid a month
      * later, the late-pay fine may apply. The app doesn't know the agreed payday, so it warns.
      *
-     * @param  list<array{month: CarbonImmutable, ids: list<int>, paid: int, units: float, amount: int}>  $late
+     * @param  list<LateOvertime>  $late
      */
-    private static function lateOvertimeNote(array $late): string
+    private static function lateOvertimeNote(array $late): ?string
     {
+        $late = array_filter($late, fn (array $l) => $l['late']);   // not overtime before someone's first payslip
+        if ($late === []) {
+            return null;
+        }
         $months = implode(', ', array_map(fn (array $l) => $l['month']->format('F Y'), $late));
 
         return "Overtime from {$months} is paid after its payday: from the 4th day late a fine of 5% a day is due, then 1% a day more, "
             .'up to 50%, and the overtime is still owed (PP 36/2021 Pasal 61). Add it as other income if it applies.';
     }
 
+    private static function overlapNote(string $period): string
+    {
+        return "The tax before Mini HRIS ({$period}) covers months that have payslips here, so the yearly tax leaves it out: "
+            .'shorten it to the months before Mini HRIS under Payroll > Tax before Mini HRIS.';
+    }
+
     /**
-     * Final settlements: people whose last working day was recorded after that month's payroll
-     * was locked and paid, so their exit month was paid by TER as a normal month. The last tax
-     * period stays the exit month (PMK 168/2023 Pasal 1 angka 18, 15(1)): the yearly tax is
-     * worked out for January to that month, and the difference, the unused leave and any
-     * overtime approved late are paid here, with no salary and no BPJS (docs/research/17 §3).
-     * Each is settled once, by the first open month after the exit month.
+     * Final settlements, in the first open month after a leaver's exit month (docs/research/17 §3):
+     *  - "full": the last working day was recorded after the exit month was locked, so that month
+     *    was paid as a normal month. The last tax period stays the exit month (PMK 168/2023
+     *    Pasal 1 angka 18, 15(1)): the yearly tax is worked out for January to that month and the
+     *    difference, the unused leave and any overtime approved late are paid, with no salary and
+     *    no BPJS. A December exit already had its yearly tax: only the leave is still due.
+     *  - "arrears": overtime of a month they worked, approved after it was locked, for someone who
+     *    has no later payslip. It belongs to the exit month's yearly tax, so that is redone too.
+     * A full settlement is made once; arrears whenever late overtime is approved.
      *
      * @param  list<string>  $workingDays
      * @return array<int, Result>
@@ -145,38 +160,55 @@ class PayrollCalculator
             return [];
         }
         $drafts = $runs->filter(fn (PayrollRun $r) => $r->isDraft())->keys()->all();
+        // A full settlement already made (in any locked or paid month, also a later one).
         $settled = DB::table('payslips')->join('payroll_runs', 'payroll_runs.id', '=', 'payslips.payroll_run_id')
-            ->whereNotNull('payslips.settlement_for')->where('payroll_runs.month', '<', $start->toDateString())->pluck('payslips.employee_id')->flip();
+            ->whereNotNull('payslips.settlement_for')->where('payroll_runs.status', '!=', PayrollRun::DRAFT)
+            ->where('payroll_runs.month', '!=', $start->toDateString())->pluck('payslips.employee_id')->flip();
 
-        $candidates = DB::table('payslips')->join('payroll_runs', 'payroll_runs.id', '=', 'payslips.payroll_run_id')
+        $rows = DB::table('payslips')->join('payroll_runs', 'payroll_runs.id', '=', 'payslips.payroll_run_id')
             ->join('employees', 'employees.id', '=', 'payslips.employee_id')
-            ->whereIn('payroll_runs.id', $closed->pluck('id'))->where('payslips.tax_method', 'ter')
+            ->whereIn('payroll_runs.id', $closed->pluck('id'))->whereNull('payslips.settlement_for')->where('payslips.tax_method', '!=', 'intern')
             ->whereNotNull('employees.end_date')->whereDate('employees.end_date', '<', $start->toDateString())
             ->when($onlyEmployeeId, fn ($q) => $q->where('payslips.employee_id', $onlyEmployeeId))
-            ->get(['payslips.employee_id', 'payroll_runs.month', 'employees.end_date']);
+            ->get(['payslips.employee_id', 'payroll_runs.month', 'payslips.tax_method', 'payslips.notes', 'employees.end_date']);
 
         $exits = [];
-        foreach ($candidates as $c) {
-            $exitMonth = CarbonImmutable::parse(substr((string) $c->end_date, 0, 10))->startOfMonth();
+        foreach ($rows as $r) {
+            $exitMonth = CarbonImmutable::parse(substr((string) $r->end_date, 0, 10))->startOfMonth();
             $key = $exitMonth->format('Y-m');
-            if (substr((string) $c->month, 0, 7) !== $key || $settled->has($c->employee_id)
-                || array_filter($drafts, fn (string $d) => $d > $key)) {
-                continue;   // not their exit month, already settled, or an earlier open month settles it
+            if (substr((string) $r->month, 0, 7) !== $key || array_filter($drafts, fn (string $d) => $d > $key)) {
+                continue;   // not their exit month, or an earlier open month settles it
             }
-            $exits[(int) $c->employee_id] = $exitMonth;
+            $notes = json_decode((string) $r->notes, true);
+            // Was the exit already worked out on that payslip? Outside December only an exit is yearly.
+            $processed = $r->tax_method === 'annual' && (($notes['exit'] ?? false) || $exitMonth->month !== 12);
+            $exits[(int) $r->employee_id] = ['month' => $exitMonth, 'full' => ! $processed && ! $settled->has($r->employee_id),
+                'ter' => $r->tax_method === 'ter'];
         }
         if ($exits === []) {
             return [];
         }
 
-        $employees = Employee::with('department:id,name')->whereKey(array_keys($exits))->where('employment_status', '!=', 'intern')
-            ->orderBy('name')->get();
         $late = $this->overtime->late($start, array_keys($exits));
+        $employees = Employee::with('department:id,name')->whereKey(array_keys($exits))->orderBy('name')->get();
         $out = [];
         foreach ($employees as $e) {
-            $exitMonth = $exits[$e->id];
-            $previous = $this->previousPayslips([$e->id], $exitMonth, includeStart: true)[$e->id] ?? null;
-            $out[$e->id] = $this->settlement($e, $start, $exitMonth, $workingDays, $previous, $late[$e->id] ?? [], $runs[$exitMonth->format('Y-m')]);
+            $x = $exits[$e->id];
+            if (! $x['full'] && empty($late[$e->id])) {
+                continue;
+            }
+            $previous = $this->previousPayslips([$e->id], $x['month'], includeStart: true)[$e->id] ?? null;
+            // Earlier settlements for this exit are part of its yearly figures too.
+            $earlier = DB::table('payslips')->join('payroll_runs', 'payroll_runs.id', '=', 'payslips.payroll_run_id')
+                ->where('payslips.employee_id', $e->id)->whereDate('payslips.settlement_for', $x['month']->toDateString())
+                ->where('payroll_runs.status', '!=', PayrollRun::DRAFT)->get(['payslips.tax_gross', 'payslips.pph21']);
+            if ($earlier->isNotEmpty()) {
+                $previous ??= ['tax_gross' => 0, 'pph21' => 0, 'pension' => 0, 'months' => 0, 'status' => null, 'intern_months' => 0, 'overlap' => null];
+                $previous['tax_gross'] += (int) $earlier->sum('tax_gross');
+                $previous['pph21'] += (int) $earlier->sum('pph21');
+            }
+            $out[$e->id] = $this->settlement($e, $start, $x['month'], $workingDays, $previous, $late[$e->id] ?? [],
+                $runs[$x['month']->format('Y-m')], $x['full'], $x['ter']);
         }
 
         return $out;
@@ -184,12 +216,12 @@ class PayrollCalculator
 
     /**
      * @param  list<string>  $workingDays
-     * @param  array{tax_gross: int, pph21: int, pension: int, months: int, status: ?string}|null  $previous  January to the exit month
-     * @param  list<array{month: CarbonImmutable, ids: list<int>, paid: int, units: float, amount: int}>  $late
+     * @param  Previous|null  $previous  January to the exit month
+     * @param  list<LateOvertime>  $late
      * @return Result
      */
     private function settlement(Employee $e, CarbonImmutable $start, CarbonImmutable $exitMonth, array $workingDays, ?array $previous,
-        array $late, PayrollRun $exitRun): array
+        array $late, PayrollRun $exitRun, bool $full, bool $exitWasTer): array
     {
         $lines = [];
         $notes = [];
@@ -211,8 +243,8 @@ class PayrollCalculator
                 $num(round($l['paid'] / 60, 2)).' h, '.$num($l['units']).' rate hours, approved after that month was locked', true, 'other_benefit');
             $lateGross += (int) $l['amount'];
         }
-        if ($late) {
-            $notes[] = self::lateOvertimeNote($late);
+        if ($note = self::lateOvertimeNote($late)) {
+            $notes[] = $note;
         }
 
         // The yearly tax of the last tax period, as it should have been in the exit month.
@@ -220,7 +252,10 @@ class PayrollCalculator
         $months = max(1, (int) ($previous['months'] ?? 1));
         $annual = PayrollRules::annual(($previous['tax_gross'] ?? 0) + $lateGross, $previous['pension'] ?? 0, $status, $previous['pph21'] ?? 0, $months);
         $due = $annual['due'];
-        $expected = $exitMonth->month - (TaxOpeningBalances::firstMonth($e, $exitMonth->year) ?? $exitMonth->month) + 1;
+        if ($previous['overlap'] ?? null) {
+            $notes[] = self::overlapNote($previous['overlap']);
+        }
+        $expected = $exitMonth->month - (TaxOpeningBalances::firstMonth($e, $exitMonth->year) ?? $exitMonth->month) + 1 - (int) ($previous['intern_months'] ?? 0);
         if ($months < $expected && $due < 0) {
             $missing = $expected - $months;
             $notes[] = "{$missing} of the {$expected} months worked in {$exitMonth->year} ".($missing === 1 ? 'is' : 'are').' not in the yearly tax: enter their pay and tax under Payroll > Tax before Mini HRIS. The refund is held back until then.';
@@ -231,14 +266,21 @@ class PayrollCalculator
         } else {
             $add('deduction', 'pph21_correction', "PPh 21 still due for {$exit} (recalculated as the last month)", $due, "Yearly calculation, {$months} months");
         }
-        $notes[] = "{$e->name}'s last working day (".CarbonImmutable::parse($last)->format('j M Y').") was recorded after {$exit} was ".strtolower($exitRun->statusLabel()).'. '
-            ."The last tax period stays {$exit} (PMK 168/2023 Pasal 1 and 15): in Coretax, cancel {$exitMonth->format('F')}'s BPMP for this person, "
-            ."issue the BPA1 for January to {$exitMonth->format('F')} and correct {$exitMonth->format('F')}'s SPT Masa. A refund was due by the end of "
-            .$exitMonth->addMonth()->format('F Y').' (Pasal 21(1)).';
+        $refundDue = $due < 0 ? ' A refund was due by the end of '.$exitMonth->addMonth()->format('F Y').' (Pasal 21(1)).' : '';
+        $lastDay = CarbonImmutable::parse($last)->format('j M Y');
+        $notes[] = match (true) {
+            $full && $exitWasTer => "{$e->name}'s last working day ({$lastDay}) was recorded after {$exit} was ".strtolower($exitRun->statusLabel()).'. '
+                ."The last tax period stays {$exit} (PMK 168/2023 Pasal 1 and 15): in Coretax, cancel {$exitMonth->format('F')}'s BPMP for this person, "
+                ."issue the BPA1 for January to {$exitMonth->format('F')} and correct {$exitMonth->format('F')}'s SPT Masa.".$refundDue,
+            $full => "{$e->name}'s last working day ({$lastDay}) was recorded after {$exit} was ".strtolower($exitRun->statusLabel())
+                .". {$exit}'s yearly tax already covered the year: the unused leave is still due (BP21, code 21-401-01).",
+            default => "Overtime approved after {$exit} was locked changes the yearly tax of {$e->name}'s last tax period: in Coretax, correct the BPA1 "
+                ."for January to {$exitMonth->format('F')} and {$exitMonth->format('F')}'s SPT Masa (PMK 168/2023 Pasal 1 and 15).".$refundDue,
+        };
 
         // Unused annual leave, final tax (PP 68/2009: final when paid within two calendar years).
         $finalTax = 0;
-        $days = $this->balances->available($e->id, LeaveType::byCode(LeaveType::ANNUAL)->id, $last);
+        $days = $full ? $this->balances->available($e->id, LeaveType::byCode(LeaveType::ANNUAL)->id, $last) : 0.0;
         if ($days > 0) {
             $payout = PayrollRules::days($wage, $days);
             $add('earning', 'leave_payout', 'Unused annual leave paid out', $payout, "{$num($days)} × {$rp($wage / PayrollRules::dayDivisor())}, UU 27/2026 Pasal 232(4)");
@@ -257,7 +299,7 @@ class PayrollCalculator
                 $shouldDays += $d->toDateString() >= $e->join_date->toDateString() && $d->toDateString() <= $last ? 1 : 0;
             }
         }
-        if ($paidDays > $shouldDays) {
+        if ($full && $paidDays > $shouldDays) {
             $over = (int) round($wage * ($paidDays - $shouldDays) / max(1, $monthDays));
             $notes[] = "{$exit} paid ".($paidDays - $shouldDays).' working '.str('day')->plural($paidDays - $shouldDays).' after the last working day: about '.$rp($over)
                 .'. It may be taken from wages (PP 36/2021 Pasal 63(4)), but the leave payout isn\'t a wage: agree the repayment with them in writing.';
@@ -292,9 +334,9 @@ class PayrollCalculator
      * @param  array{unpaid: float, sick: float, sick_days: int, maternity: int}  $leave
      * @param  array<string, mixed>|null  $overtime
      * @param  Collection<int, PayrollItem>  $items
-     * @param  array{tax_gross: int, pph21: int, pension: int, months: int, status: ?string}|null  $previous
+     * @param  Previous|null  $previous
      * @param  list<string>  $missingMonths
-     * @param  list<array{month: CarbonImmutable, ids: list<int>, paid: int, units: float, amount: int}>  $late
+     * @param  list<LateOvertime>  $late
      * @return Result
      */
     private function one(Employee $e, CarbonImmutable $start, CarbonImmutable $end, array $workingDays, float $absent,
@@ -363,10 +405,11 @@ class PayrollCalculator
         foreach ($late as $l) {
             // Taxed now, when it is paid; never part of the BPJS wage.
             $add('earning', 'overtime_late', "Overtime from {$l['month']->format('F Y')}", (int) $l['amount'],
-                $num(round($l['paid'] / 60, 2)).' h, '.$num($l['units']).' rate hours, approved after that month was locked', true, 'other_benefit');
+                $num(round($l['paid'] / 60, 2)).' h, '.$num($l['units']).' rate hours, '
+                .($l['late'] ? 'approved after that month was locked' : 'before the first payslip'), true, 'other_benefit');
         }
-        if ($late) {
-            $notes[] = self::lateOvertimeNote($late);
+        if ($note = self::lateOvertimeNote($late)) {
+            $notes[] = $note;
         }
         $overtimeIds = array_merge($overtime['ids'] ?? [], ...array_column($late, 'ids'));
         foreach ($items->whereIn('type', ['thr', 'bonus', 'other_income']) as $item) {
@@ -426,7 +469,10 @@ class PayrollCalculator
             $pph21 = $annual['due'];
             $notes['annual'] = $annual + ['months' => $months];   // shown on the payslip
             // Months this person should have a payslip (or "tax before Mini HRIS") for.
-            $expected = $start->month - (TaxOpeningBalances::firstMonth($e, $start->year) ?? $start->month) + 1;
+            $expected = $start->month - (TaxOpeningBalances::firstMonth($e, $start->year) ?? $start->month) + 1 - (int) ($previous['intern_months'] ?? 0);
+            if ($previous['overlap'] ?? null) {
+                $notes[] = self::overlapNote($previous['overlap']);
+            }
             if ($months < $expected) {
                 $missing = $expected - $months;
                 $notes[] = "{$missing} of the {$expected} months worked this year ".($missing === 1 ? 'is' : 'are').' not in the yearly tax: enter their pay and tax under Payroll > Tax before Mini HRIS.'
@@ -502,6 +548,7 @@ class PayrollCalculator
                 'notes' => ['warnings' => array_values(array_filter($notes, 'is_string')), 'annual' => $notes['annual'] ?? null,
                     'bpjs' => ['wage' => $bpjsWage, 'jp_base' => $bpjs['jp_base'], 'kes_base' => $bpjs['kes_base']],   // for the BPJS report
                     'overtime_ids' => $overtimeIds,   // marked as paid by this run when it is locked
+                    'exit' => $leaving,   // the leaver's last month was worked out here
                     'days' => ['working' => $monthDays, 'employed' => $employedDays, 'absent' => $absent, 'unpaid_leave' => $leave['unpaid'],
                         'counted_until' => $countedUntil?->toDateString()]],
             ],
@@ -583,10 +630,13 @@ class PayrollCalculator
     }
 
     /**
-     * This year's earlier payslips (not interns'), for the yearly calculation.
+     * This year's earlier payslips and "tax before Mini HRIS", for the yearly calculation.
+     * Intern months are taxed per payment and left out (only counted, so the months expected
+     * start after them); a final settlement adds its tax but is no month worked; a "tax before"
+     * record that covers a month with a payslip here is left out (it would count it twice).
      *
      * @param  list<int>  $ids
-     * @return array<int, array{tax_gross: int, pph21: int, pension: int, months: int, status: ?string}>
+     * @return array<int, Previous>
      */
     private function previousPayslips(array $ids, CarbonImmutable $start, bool $includeStart = false): array
     {
@@ -596,27 +646,47 @@ class PayrollCalculator
         }
         $rows = DB::table('payslips')->join('payroll_runs', 'payroll_runs.id', '=', 'payslips.payroll_run_id')
             ->whereIn('payslips.employee_id', $ids)
-            ->where('payslips.tax_method', '!=', 'intern')
             ->whereBetween('payroll_runs.month', [$start->startOfYear()->toDateString(), $through->toDateString()])
             ->orderBy('payroll_runs.month')
-            ->get(['payslips.id', 'payslips.employee_id', 'payslips.tax_gross', 'payslips.pph21', 'payslips.ptkp_status']);
+            ->get(['payslips.id', 'payslips.employee_id', 'payslips.tax_gross', 'payslips.pph21', 'payslips.ptkp_status',
+                'payslips.tax_method', 'payslips.settlement_for', 'payroll_runs.month']);
         $pension = DB::table('payslip_lines')->whereIn('payslip_id', $rows->pluck('id'))
             ->where('kind', 'deduction')->whereIn('code', ['jht', 'jp'])
             ->groupBy('payslip_id')->selectRaw('payslip_id, sum(amount) as total')->pluck('total', 'payslip_id');
 
         $out = [];
+        $paidMonths = [];   // employee id => [month number => true]
+        $blank = ['tax_gross' => 0, 'pph21' => 0, 'pension' => 0, 'months' => 0, 'status' => null, 'intern_months' => 0, 'overlap' => null];
         foreach ($rows as $r) {
             $id = (int) $r->employee_id;
-            $out[$id] ??= ['tax_gross' => 0, 'pph21' => 0, 'pension' => 0, 'months' => 0, 'status' => (string) $r->ptkp_status];
+            $month = (int) substr((string) $r->month, 5, 2);
+            $out[$id] ??= $blank;
+            if ($r->tax_method === 'intern') {
+                $out[$id]['intern_months']++;
+                $paidMonths[$id][$month] = true;
+
+                continue;
+            }
+            $out[$id]['status'] ??= (string) $r->ptkp_status;
             $out[$id]['tax_gross'] += (int) $r->tax_gross;
             $out[$id]['pph21'] += (int) $r->pph21;
             $out[$id]['pension'] += (int) ($pension[$r->id] ?? 0);
-            $out[$id]['months']++;
+            // A settlement is paid in a month after its exit month, so it is never inside this
+            // range today; the check keeps it out of the month count if that ever changes.
+            if ($r->settlement_for === null) {
+                $out[$id]['months']++;
+                $paidMonths[$id][$month] = true;
+            }
         }
 
         // The months before Mini HRIS ran this person's payroll ("Tax before Mini HRIS").
         foreach (TaxOpeningBalance::where('year', $start->year)->where('to_month', '<=', $through->month)->whereIn('employee_id', $ids)->get() as $o) {
-            $out[$o->employee_id] ??= ['tax_gross' => 0, 'pph21' => 0, 'pension' => 0, 'months' => 0, 'status' => null];
+            $out[$o->employee_id] ??= $blank;
+            if (array_filter(range($o->from_month, $o->to_month), fn (int $m) => isset($paidMonths[$o->employee_id][$m]))) {
+                $out[$o->employee_id]['overlap'] = $o->period();
+
+                continue;
+            }
             $out[$o->employee_id]['tax_gross'] += $o->tax_gross;
             $out[$o->employee_id]['pph21'] += $o->pph21;
             $out[$o->employee_id]['pension'] += $o->pension;

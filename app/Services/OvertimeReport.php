@@ -6,6 +6,7 @@ use App\Models\Employee;
 use App\Models\OvertimeRequest;
 use App\Models\PayrollRun;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Approved overtime for a month: per request (for the export) and per employee (for the page
@@ -64,7 +65,9 @@ class OvertimeReport
      * paid it yet, and no month between is still a draft (that earlier draft pays it first).
      *
      * @param  list<int>  $employeeIds
-     * @return array<int, list<array{month: CarbonImmutable, ids: list<int>, paid: int, units: float, amount: int}>>
+     *                                  'late' is false for someone who had no payslip in that month (they joined after its last
+     *                                  working day): it is their first payday, nothing was paid late.
+     * @return array<int, list<array{month: CarbonImmutable, ids: list<int>, paid: int, units: float, amount: int, late: bool}>>
      */
     public function late(CarbonImmutable $month, array $employeeIds): array
     {
@@ -87,11 +90,16 @@ class OvertimeReport
                 return isset($closed[$m]) && ! array_filter($drafts, fn (string $d) => $d > $m);
             })->values();
 
+        $hadPayslip = DB::table('payslips')->whereIn('payroll_run_id', $closed->pluck('id'))
+            ->whereIn('employee_id', $requests->pluck('employee_id')->unique()->all())->get(['employee_id', 'payroll_run_id'])
+            ->mapWithKeys(fn (object $p) => [$p->employee_id.'|'.$p->payroll_run_id => true]);
+
         $out = [];
         foreach ($this->calculator->forRequests($requests) as $id => $p) {
             $r = $requests->firstWhere('id', $id);
             $key = $r->date->format('Y-m');
-            $row = $out[$r->employee_id][$key] ?? ['month' => $r->date->startOfMonth(), 'ids' => [], 'paid' => 0, 'units' => 0.0, 'amount' => 0];
+            $row = $out[$r->employee_id][$key] ?? ['month' => $r->date->startOfMonth(), 'ids' => [], 'paid' => 0, 'units' => 0.0, 'amount' => 0,
+                'late' => $hadPayslip->has($r->employee_id.'|'.$closed[$key]->id)];
             $row['ids'][] = (int) $id;
             $row['paid'] += $p['paid'];
             $row['units'] += $p['units'];

@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\OvertimeRequest;
 use App\Models\PayrollItem;
 use App\Models\PayrollRun;
+use App\Models\TaxOpeningBalance;
 use App\Models\User;
 use App\Support\WorkTime;
 use Carbon\CarbonImmutable;
@@ -77,24 +78,27 @@ class PayrollService
             throw ValidationException::withMessages(['run' => "{$run->month->format('F Y')} can be locked from {$run->lockableFrom()->format('j M Y')}, "
                 ."after its last working day ({$last->format('j M')}), so every absent day is counted."]);
         }
-        // Every month of the year from the first payroll here up to this one must be locked
-        // first, with no month skipped: the yearly tax (December, a leaver's last month) adds
-        // them up.
-        $runs = PayrollRun::whereBetween('month', [$run->month->startOfYear()->toDateString(), $run->month->subMonth()->toDateString()])
-            ->get()->keyBy(fn (PayrollRun $r) => $r->month->format('Y-m'));
-        if ($runs->isNotEmpty()) {
-            $first = CarbonImmutable::parse($runs->keys()->min().'-01');
-            for ($m = $first; $m->lt($run->month); $m = $m->addMonth()) {
-                $earlier = $runs->get($m->format('Y-m'));
-                if (! $earlier || $earlier->isDraft()) {
-                    throw ValidationException::withMessages(['run' => "Lock {$m->format('F Y')} first".($earlier ? '' : ' (calculate it)')
-                        .": this year's tax adds up every month in order."]);
-                }
+        // Months lock in order from the first payroll here, with none skipped, also across a new
+        // year: the yearly tax adds them up, and late overtime and final settlements go to the
+        // first open month. The month before must be locked (it was checked the same way).
+        if (PayrollRun::where('month', '<', $run->month->toDateString())->exists()) {
+            $m = $run->month->subMonth();
+            $earlier = PayrollRun::where('month', $m->toDateString())->first();
+            if (! $earlier || $earlier->isDraft()) {
+                throw ValidationException::withMessages(['run' => "Lock {$m->format('F Y')} first".($earlier ? '' : ' (calculate it)')
+                    .': months are locked in order, because the yearly tax adds them up.']);
             }
         }
 
         return DB::transaction(function () use ($run, $by) {
             $run = $this->calculate($run->month, $by);
+            // A "tax before Mini HRIS" record covering this month would count it twice.
+            $covered = TaxOpeningBalance::with('employee:id,name')->where('year', $run->month->year)->where('from_month', '<=', $run->month->month)
+                ->where('to_month', '>=', $run->month->month)->whereIn('employee_id', $run->payslips()->select('employee_id'))->first();
+            if ($covered) {
+                throw ValidationException::withMessages(['run' => "{$covered->employee->name}'s tax before Mini HRIS ({$covered->period()}) covers "
+                    ."{$run->month->format('F')}: shorten it first, or the yearly tax counts the month twice."]);
+            }
             // The overtime on these payslips is paid by this run: it can't be cancelled, and it
             // isn't paid again as late overtime in a later month.
             $ids = [];
@@ -128,11 +132,12 @@ class PayrollService
         if (mb_strlen($reason) < 5) {
             throw ValidationException::withMessages(['reason' => 'Give the reason for unlocking (at least 5 characters).']);
         }
-        $later = PayrollRun::where('status', '!=', PayrollRun::DRAFT)
-            ->whereBetween('month', [$run->month->addMonth()->toDateString(), $run->month->endOfYear()->toDateString()])
-            ->orderBy('month')->first();
+        // Any later locked month (also in the next year) was worked out on top of this one: its
+        // yearly tax, late overtime and final settlements.
+        $later = PayrollRun::where('status', '!=', PayrollRun::DRAFT)->where('month', '>', $run->month->toDateString())
+            ->orderByDesc('month')->first();
         if ($later) {
-            throw ValidationException::withMessages(['run' => "{$later->month->format('F Y')} is {$later->statusLabel()} and its yearly tax used this month. Unlock that first."]);
+            throw ValidationException::withMessages(['run' => "{$later->month->format('F Y')} is {$later->statusWord()} and was worked out on top of this month. Unlock that first."]);
         }
 
         return DB::transaction(function () use ($run, $by, $reason) {
@@ -177,7 +182,7 @@ class PayrollService
         $month = $month->startOfMonth();
         $run = PayrollRun::where('month', $month->toDateString())->first();
         if ($run && ! $run->isDraft()) {
-            throw ValidationException::withMessages(['item' => "{$month->format('F Y')} is {$run->statusLabel()}: add it to the next month instead."]);
+            throw ValidationException::withMessages(['item' => "{$month->format('F Y')} is {$run->statusWord()}: add it to the next month instead."]);
         }
         $type = $data['type'];
         if (! isset(PayrollItem::TYPES[$type])) {
@@ -213,7 +218,7 @@ class PayrollService
     {
         $run = PayrollRun::where('month', $item->month->toDateString())->first();
         if ($run && ! $run->isDraft()) {
-            throw ValidationException::withMessages(['item' => "{$item->month->format('F Y')} is {$run->statusLabel()}: the item is on a final payslip."]);
+            throw ValidationException::withMessages(['item' => "{$item->month->format('F Y')} is {$run->statusWord()}: the item is on a final payslip."]);
         }
         $item->delete();
     }
@@ -221,7 +226,7 @@ class PayrollService
     private function mustBeDraft(PayrollRun $run, string $what): void
     {
         if (! $run->isDraft()) {
-            throw ValidationException::withMessages(['run' => "{$run->month->format('F Y')} is {$run->statusLabel()} and can't be {$what}."]);
+            throw ValidationException::withMessages(['run' => "{$run->month->format('F Y')} is {$run->statusWord()} and can't be {$what}."]);
         }
     }
 }

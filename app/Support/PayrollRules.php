@@ -324,7 +324,9 @@ final class PayrollRules
         $at = $pension->format('F Y');
         $m = CarbonImmutable::parse($month.'-01')->startOfDay();
 
-        if ($join->startOfDay()->gte($pension->subMonthNoOverflow())) {
+        // Registration closes a month before the day the age is reached (Permenaker 29/2015 Pasal 5).
+        $birthday = CarbonImmutable::create($year, $birth->month, min($birth->day, $pension->daysInMonth))->startOfDay();
+        if ($join->startOfDay()->gte($birthday->subMonthNoOverflow())) {
             return ['due' => false, 'note' => "No BPJS JP: joined less than a month before the JP pension age of {$age} ({$at}), so JP can't be registered (Permenaker 29/2015 Pasal 5)."];
         }
         $last = $deferred ? $pension->addMonthsNoOverflow(36) : $pension;

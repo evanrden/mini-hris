@@ -63,7 +63,7 @@ class PayrollReview6SafeFixesTest extends TestCase
         $this->service()->lock($this->service()->runFor(CarbonImmutable::parse('2026-10-01')), $this->admin);
         $december = $this->service()->calculate(CarbonImmutable::parse('2026-12-01'), $this->admin);
 
-        $this->assertSame('Lock November 2026 first (calculate it): this year\'s tax adds up every month in order.',
+        $this->assertSame('Lock November 2026 first (calculate it): months are locked in order, because the yearly tax adds them up.',
             $this->message(fn () => $this->service()->lock($december, $this->admin)));
         $this->assertSame(PayrollRun::DRAFT, $december->fresh()->status);
     }

@@ -20,10 +20,12 @@ return new class extends Migration
 
         // Overtime in months locked or paid before this column existed was paid by that run:
         // mark it, so it isn't paid again as late overtime.
-        foreach (DB::table('payroll_runs')->where('status', '!=', 'draft')->get(['id', 'month']) as $run) {
+        // Only overtime approved before the run was locked: one approved later was not on it.
+        foreach (DB::table('payroll_runs')->where('status', '!=', 'draft')->get(['id', 'month', 'locked_at']) as $run) {
             $month = CarbonImmutable::parse(substr((string) $run->month, 0, 10));
             DB::table('overtime_requests')->where('status', 'approved')->whereNull('payroll_run_id')
                 ->whereBetween('date', [$month->toDateString(), $month->endOfMonth()->toDateString()])
+                ->when($run->locked_at, fn ($q) => $q->where('decided_at', '<=', $run->locked_at))
                 ->update(['payroll_run_id' => $run->id]);
         }
     }

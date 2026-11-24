@@ -4,6 +4,7 @@ use App\Models\Department;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Services\LeaveBalances;
+use App\Services\PayrollPeriods;
 use App\Support\EmploymentRules;
 use App\Support\IndonesianId;
 use Carbon\CarbonImmutable;
@@ -236,7 +237,7 @@ new #[Title('Employees')] class extends Component {
             'employment_status' => ['required', Rule::in(array_keys(Employee::STATUSES))],
             // A new hire can be entered before their first day (up to a year ahead).
             'join_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.today()->addYear()->toDateString(), $this->mustCoverAttendance('first'), $this->mustCoverLeave('first')],
-            'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:join_date', $this->mustCoverAttendance('last'), $this->mustCoverLeave('last'), $this->mustFitPayroll()],
+            'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:join_date', $this->mustCoverAttendance('last'), $this->mustCoverLeave('last')],
             'base_salary' => ['required', 'integer', 'min:0', 'max:1000000000'],
             'fixed_allowance' => ['required', 'integer', 'min:0', 'max:1000000000'],
             'ptkp_status' => ['required', Rule::in(Employee::PTKP)],
@@ -281,11 +282,15 @@ new #[Title('Employees')] class extends Component {
         }
         // Only a married woman's tax depends on it (PMK 168/2023 Pasal 9(3)); hidden otherwise.
         $validated['husband_no_income'] = $this->showsHusbandNoIncome() && $this->husband_no_income;
-
+        // The last working day against payroll that is already locked or paid (docs/research/17 §3).
+        $editing = $this->editingId ? Employee::find($this->editingId) : null;
+        if ($editing && ($problem = app(PayrollPeriods::class)->lastDayProblem($editing, $validated['end_date'] ?? null))) {
+            throw ValidationException::withMessages(['end_date' => $problem]);
+        }
 
         // No "active" switch: the last working day alone decides whether someone still works
         // here. Clearing it re-activates them.
-        $oldJoin = $this->editingId ? Employee::find($this->editingId)?->join_date : null;
+        $oldJoin = $editing?->join_date;
         try {
             DB::transaction(function () use ($validated, $oldJoin) {
                 $employee = Employee::updateOrCreate(['id' => $this->editingId], $validated);
@@ -316,31 +321,6 @@ new #[Title('Employees')] class extends Component {
      *
      * @param  'first'|'last'  $edge
      */
-    /**
-     * A last working day inside a locked month waits for an admin to unlock it; inside a paid
-     * month it is settled in the next open month. It can't be before a later month already
-     * locked or paid to this person (docs/research/17 §3).
-     */
-    private function mustFitPayroll(): Closure
-    {
-        return function (string $attribute, mixed $value, Closure $fail) {
-            if (! $this->editingId || ! $value || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $value)
-                || $value === Employee::find($this->editingId)?->end_date?->toDateString()) {
-                return;
-            }
-            $month = \Carbon\CarbonImmutable::parse($value)->startOfMonth();
-            $runs = \App\Models\PayrollRun::where('status', '!=', \App\Models\PayrollRun::DRAFT)->where('month', '>=', $month->toDateString())
-                ->whereHas('payslips', fn ($q) => $q->where('employee_id', $this->editingId))->orderByDesc('month')->get();
-            $later = $runs->first(fn ($r) => $r->month->gt($month));
-            if ($later) {
-                $fail("{$this->name} is on {$later->month->format('F Y')}'s payroll, which is ".strtolower($later->statusLabel())
-                    .": the last working day can't be before {$later->month->format('j M Y')}.");
-            } elseif (($run = $runs->first()) && $run->isLocked()) {
-                $fail("{$run->month->format('F Y')}'s payroll is locked: an admin must unlock it first, so the final pay is worked out in that month.");
-            }
-        };
-    }
-
     private function mustCoverAttendance(string $edge): Closure
     {
         return function (string $attribute, mixed $value, Closure $fail) use ($edge) {
@@ -452,6 +432,16 @@ new #[Title('Employees')] class extends Component {
 
         $employee = $this->deleting;
         if (! $employee) {
+            return;
+        }
+
+        // With payslips they are only deactivated: their last working day must fit the payroll.
+        $endDate = $employee->end_date && $employee->end_date->lt(today()) ? $employee->end_date : today();
+        if ($employee->payslips()->exists() && ($problem = app(PayrollPeriods::class)->lastDayProblem($employee, $endDate->toDateString()))) {
+            Flux::toast(variant: 'danger', text: $problem);
+            $this->deletingId = null;
+            Flux::modal('confirm-delete')->close();
+
             return;
         }
 
