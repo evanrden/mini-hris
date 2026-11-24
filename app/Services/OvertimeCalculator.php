@@ -56,7 +56,8 @@ class OvertimeCalculator
             }
 
             $paid = $r->isApproved() && $actual !== null ? min($r->planned_minutes, $actual) : 0;
-            $paid = min(OvertimeRules::round($paid), OvertimeRules::maxMinutes($day['table']));
+            // Rounding up never pays more than was approved, nor more than the day's table allows.
+            $paid = min(OvertimeRules::round($paid), $r->planned_minutes, OvertimeRules::maxMinutes($day['table']));
             $units = OvertimeRules::units($paid, $day['table']);
             $hourly = OvertimeRules::hourlyWage($r->employee);
 

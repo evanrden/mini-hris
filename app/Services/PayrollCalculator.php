@@ -145,7 +145,9 @@ class PayrollCalculator
             $cut('unpaid_leave', 'Unpaid leave', PayrollRules::days($wage, $leave['unpaid']), "{$num($leave['unpaid'])} × {$dayRate}");
         }
         if ($leave['sick'] > 0) {
-            $cut('sick_pay', 'Long sickness (paid 75/50/25%)', PayrollRules::days($wage, $leave['sick']),
+            // A share of the month's wage (Pasal 149(3) pays "75% dari Upah"), not day rates: the
+            // same in a 20- or 23-working-day month.
+            $cut('sick_pay', 'Long sickness (paid 75/50/25%)', (int) round($wage * $leave['sick'] / max(1, $monthDays)),
                 "{$leave['sick_days']} sick days, UU 27/2026 Pasal 149(3)");
         }
         if ($leave['maternity'] > 0) {

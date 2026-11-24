@@ -23,8 +23,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::livewire('payroll', 'pages::payroll.index')->middleware('can:view-salary')->name('payroll.index');
     Route::livewire('payroll/payslips/{payslip}', 'pages::payroll.payslip')->whereNumber('payslip')->middleware('can:view-salary')->name('payroll.payslip');
     Route::get('payroll/{run}/export/{kind}', PayrollExportController::class)->whereNumber('run')->whereIn('kind', PayrollExportController::KINDS)
-        ->middleware(['can:view-salary', 'throttle:20,1'])->name('payroll.export');
-    Route::get('payroll/payslips/{payslip}/pdf', PayslipPdfController::class)->whereNumber('payslip')->middleware(['can:view-salary', 'throttle:30,1'])->name('payroll.payslip.pdf');
+        ->middleware(['can:view-salary', 'throttle:payroll-files'])->name('payroll.export');
+    Route::get('payroll/payslips/{payslip}/pdf', PayslipPdfController::class)->whereNumber('payslip')->middleware(['can:view-salary', 'throttle:payroll-files'])->name('payroll.payslip.pdf');
     Route::get('overtime/export', [AttendanceExportController::class, 'overtime'])->middleware(['can:view-salary', 'throttle:20,1'])->name('overtime.export');
     Route::get('leave/{id}/attachment', LeaveAttachmentController::class)->whereNumber('id')->middleware('throttle:30,1')->name('leave.attachment');
     Route::get('attendance/export', [AttendanceExportController::class, 'export'])->middleware('throttle:20,1')->name('attendance.export');

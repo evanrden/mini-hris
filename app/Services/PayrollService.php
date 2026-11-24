@@ -10,6 +10,7 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use LogicException;
 
 /**
  * A month's payroll run (docs/research/16 §8):
@@ -36,7 +37,13 @@ class PayrollService
             $run = PayrollRun::whereKey($run->id)->lockForUpdate()->firstOrFail();
             $this->mustBeDraft($run, 'recalculated');
 
-            $results = $this->calculator->forMonth($run->month);
+            try {
+                $results = $this->calculator->forMonth($run->month);
+            } catch (LogicException $e) {
+                // A rate the law changes on a date we don't know yet (the JP cap each March),
+                // or a setting with a typo: tell HR instead of a server error.
+                throw ValidationException::withMessages(['run' => $e->getMessage()]);
+            }
             $run->payslips()->delete();   // lines go with them (cascade)
             foreach ($results as $employeeId => $result) {
                 $payslip = $run->payslips()->create(['employee_id' => $employeeId] + $result['payslip']);
@@ -58,11 +65,20 @@ class PayrollService
     public function lock(PayrollRun $run, User $by): PayrollRun
     {
         $this->mustBeDraft($run, 'locked');
-        $earlier = PayrollRun::where('status', PayrollRun::DRAFT)
-            ->whereBetween('month', [$run->month->startOfYear()->toDateString(), $run->month->subMonth()->toDateString()])
-            ->orderBy('month')->first();
-        if ($earlier) {
-            throw ValidationException::withMessages(['run' => "Lock {$earlier->month->format('F Y')} first: this month's yearly tax uses its numbers."]);
+        // Every month of the year from the first payroll here up to this one must be locked
+        // first, with no month skipped: the yearly tax (December, a leaver's last month) adds
+        // them up.
+        $runs = PayrollRun::whereBetween('month', [$run->month->startOfYear()->toDateString(), $run->month->subMonth()->toDateString()])
+            ->get()->keyBy(fn (PayrollRun $r) => $r->month->format('Y-m'));
+        if ($runs->isNotEmpty()) {
+            $first = CarbonImmutable::parse($runs->keys()->min().'-01');
+            for ($m = $first; $m->lt($run->month); $m = $m->addMonth()) {
+                $earlier = $runs->get($m->format('Y-m'));
+                if (! $earlier || $earlier->isDraft()) {
+                    throw ValidationException::withMessages(['run' => "Lock {$m->format('F Y')} first".($earlier ? '' : ' (calculate it)')
+                        .": this year's tax adds up every month in order."]);
+                }
+            }
         }
 
         return DB::transaction(function () use ($run, $by) {

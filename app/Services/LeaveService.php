@@ -6,6 +6,7 @@ use App\Models\Attendance;
 use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
+use App\Models\OvertimeRequest;
 use App\Models\User;
 use App\Support\WorkTime;
 use Carbon\CarbonImmutable;
@@ -106,6 +107,15 @@ class LeaveService
             if ($worked) {
                 $errors['start'] ??= "{$employee->name} came in to work on ".CarbonImmutable::parse($worked)->format('d M Y')
                     .'. Leave can\'t cover a day they worked: change the dates, or ask for half a day.';
+            }
+            // Nor a day with overtime ordered (OvertimeService refuses the other way round).
+            $overtime = OvertimeRequest::active()->where('employee_id', $employee->id)
+                ->whereBetween('date', [$start->toDateString(), $end->toDateString()])->orderBy('date')->get(['date'])
+                ->map(fn (OvertimeRequest $o) => $o->date->toDateString())
+                ->first(fn (string $d) => $type->countsCalendarDays() || WorkTime::isWorkingDay($d));
+            if ($overtime) {
+                $errors['start'] ??= "{$employee->name} has overtime ordered on ".CarbonImmutable::parse($overtime)->format('d M Y')
+                    .'. Cancel the overtime first, or ask for half a day.';
             }
         }
 

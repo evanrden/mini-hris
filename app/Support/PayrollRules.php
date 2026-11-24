@@ -237,7 +237,7 @@ final class PayrollRules
     public static function jpCap(string $month): int
     {
         if ($month > self::JP_CAP_KNOWN_UNTIL) {
-            throw new LogicException("The JP wage cap for {$month} isn't known yet: add the March value from BPJS to PayrollRules::JP_CAP.");
+            throw new LogicException('The BPJS pension (JP) wage cap from March '.substr($month, 0, 4)." isn't in Mini HRIS yet. BPJS announces it each March: add it to PayrollRules::JP_CAP.");
         }
         $cap = null;
         foreach (self::JP_CAP as $from => $value) {
@@ -246,7 +246,7 @@ final class PayrollRules
             }
         }
         if ($cap === null) {
-            throw new LogicException("No JP wage cap for {$month}.");
+            throw new LogicException("Mini HRIS has no BPJS pension (JP) wage cap for {$month}: payroll starts from March 2024.");
         }
 
         return $cap;
@@ -255,7 +255,12 @@ final class PayrollRules
     /** The JKK rate for the company's risk class (HRIS_JKK_CLASS), in 1/100,000. */
     public static function jkkRate(): int
     {
-        return self::JKK[(string) config('hris.jkk_class')] ?? self::JKK['very_low'];
+        $class = (string) config('hris.jkk_class');
+        if (! isset(self::JKK[$class])) {
+            throw new LogicException("HRIS_JKK_CLASS \"{$class}\" isn't a JKK risk class: use one of ".implode(', ', array_keys(self::JKK)).'.');
+        }
+
+        return self::JKK[$class];
     }
 
     /**

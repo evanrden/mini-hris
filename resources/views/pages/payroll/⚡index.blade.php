@@ -189,8 +189,11 @@ new #[Title('Payroll')] class extends Component {
     public function lock(PayrollService $service): void
     {
         $this->authorize('manage-hr');
+        if (! $this->run) {
+            return;   // nothing calculated yet: don't create an empty run
+        }
         try {
-            $run = $service->lock($service->runFor($this->monthStart()), auth()->user());
+            $run = $service->lock($this->run, auth()->user());
         } catch (ValidationException $e) {
             $this->fail($e);
 
@@ -427,7 +430,7 @@ new #[Title('Payroll')] class extends Component {
                     ['Payslips', (string) $this->totals['count']],
                     ['Earnings', $rp($this->totals['earnings'])],
                     ['Employee BPJS', $rp($this->totals['employee_bpjs'])],
-                    ['PPh 21', $rp($this->totals['pph21'])],
+                    ['PPh 21 (after refunds)', $rp($this->totals['pph21'])],
                     ['Net pay', $rp($this->totals['net_pay'])],
                     ['Company BPJS', $rp($this->totals['employer_bpjs'])],
                 ] as [$label, $value])
