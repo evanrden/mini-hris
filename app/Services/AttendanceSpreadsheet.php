@@ -6,6 +6,7 @@ use App\Models\Attendance;
 use App\Models\AttendancePunch;
 use App\Models\Employee;
 use App\Models\OvertimeRequest;
+use App\Services\Concerns\WritesXlsx;
 use App\Support\PunchPairing;
 use App\Support\WorkTime;
 use Carbon\CarbonImmutable;
@@ -16,10 +17,8 @@ use OpenSpout\Common\Entity\Cell\StringCell;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Common\Exception\OpenSpoutException;
-use OpenSpout\Writer\XLSX\Options as XlsxOptions;
 use OpenSpout\Writer\XLSX\Writer as XlsxWriter;
 use RuntimeException;
-use Throwable;
 
 /**
  * Excel/CSV export and import for attendance.
@@ -34,6 +33,8 @@ use Throwable;
  */
 class AttendanceSpreadsheet
 {
+    use WritesXlsx;
+
     public function __construct(private SpreadsheetReader $reader, private ScanLogImport $scans) {}
 
     /** Accepted header names per field (English + common Indonesian terms), all lowercased. */
@@ -50,8 +51,6 @@ class AttendanceSpreadsheet
      * exports need a background job (planned with the queue in a later step).
      */
     public const MAX_EXPORT_DAYS = 31;
-
-    private const HEADER_STYLE_COLOR = 'E4E4E7';
 
     /**
      * Write attendance between two dates to an .xlsx file and return its path.
@@ -553,64 +552,5 @@ class AttendanceSpreadsheet
         $analysis = $this->analyze($path);
 
         return $this->commit($analysis['rows'], $skipExisting) + ['errors' => $analysis['errors']];
-    }
-
-    /**
-     * User text as a plain string cell. OpenSpout's Cell::fromValue() turns any string that
-     * starts with "=" into a live formula, so an employee named =HYPERLINK(...) would run in
-     * HR's Excel (formula injection). A StringCell is always stored as text.
-     */
-    private function safeText(?string $value): StringCell
-    {
-        return new StringCell((string) $value, null);
-    }
-
-    /** @param list<string> $labels */
-    private function headerRow(array $labels): Row
-    {
-        return Row::fromValuesWithStyle($labels, new Style(fontBold: true, backgroundColor: self::HEADER_STYLE_COLOR));
-    }
-
-    /**
-     * Write an .xlsx under storage/app/tmp and return its path. The file is removed again
-     * if writing fails; the controller deletes it after sending.
-     *
-     * @param  callable(XlsxWriter): void  $fill
-     * @param  array<positive-int, float>  $widths  column number (1 = A) => width
-     */
-    private function writeXlsx(callable $fill, array $widths): string
-    {
-        $path = $this->reader->tempPath('xlsx');
-
-        $options = new XlsxOptions;
-        foreach ($widths as $column => $width) {
-            $options->setColumnWidth($width, $column);
-        }
-
-        $writer = new XlsxWriter($options);
-
-        // A PHP time-limit stop can't be caught; this still removes the half-written file.
-        $guard = new class
-        {
-            public bool $done = false;
-        };
-        register_shutdown_function(function () use ($guard, $path) {
-            if (! $guard->done) {
-                @unlink($path);
-            }
-        });
-
-        try {
-            $writer->openToFile($path);
-            $fill($writer);
-            $writer->close();
-        } catch (Throwable $e) {
-            @unlink($path);
-            throw $e;
-        }
-
-        $guard->done = true;
-
-        return $path;
     }
 }

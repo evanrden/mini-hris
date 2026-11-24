@@ -281,6 +281,7 @@ class PayrollCalculator
                 'employee_bpjs' => array_sum($bpjs['employee']), 'employer_bpjs' => array_sum($bpjs['employer']),
                 'pph21' => $pph21, 'final_tax' => $finalTax, 'other_deductions' => $other, 'net_pay' => $net,
                 'notes' => ['warnings' => array_values(array_filter($notes, 'is_string')), 'annual' => $notes['annual'] ?? null,
+                    'bpjs' => ['wage' => $bpjsWage, 'jp_base' => $bpjs['jp_base'], 'kes_base' => $bpjs['kes_base']],   // for the BPJS report
                     'days' => ['working' => $monthDays, 'employed' => $employedDays, 'absent' => $absent, 'unpaid_leave' => $leave['unpaid'],
                         'counted_until' => $countedUntil?->toDateString()]],
             ],

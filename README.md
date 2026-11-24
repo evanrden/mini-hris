@@ -65,6 +65,9 @@ the 2026 labour and tax rules. That research is in [`docs/research`](docs/resear
   leave paid out on exit with its final tax (PP 68/2009).
 - Each payslip shows how every line was worked out and why the payroll needs a second look
   (a basic wage under 75%, missing months, deductions over the limit). PDF download.
+- Files for a locked month: payroll summary with totals per department, the bank transfer list
+  (CSV), BPJS contributions per programme, and the Coretax e-Bupot 21 BPMP as the XML Coretax
+  imports (and as the official converter's Excel sheet), listing who is left out and why.
 
 **Monthly recap (rekap absensi)**
 - One row per employee: working days, present, times late and minutes, absent, leave, sick,
@@ -132,7 +135,7 @@ A few decisions worth knowing about:
   (`LeaveCalendar`), so the attendance page, the dashboard and the recap agree; overtime pay is
   calculated from the attendance when it's needed, so a late import of the scans is included.
 
-Checks: 445 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
+Checks: 452 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
 Actions runs every test on both SQLite and PostgreSQL. The legal rules each have tests with
 worked examples, and the tests were checked by planting bugs to make sure they fail.
 
@@ -186,6 +189,8 @@ HRIS_SHORT_DAY=            # 6-day weeks: the shortest working day (6 = Saturday
 HRIS_MIN_WAGE=0            # the UMK/UMP: overtime floor, BPJS Kesehatan floor, interns' BPJS base (0 = off)
 HRIS_OVERTIME_ROUND_UP=0   # round paid overtime minutes up to this step (0 = by the minute)
 HRIS_JKK_CLASS=very_low    # BPJS JKK risk class: very_low 0.24% ... very_high 1.74%
+HRIS_COMPANY_NPWP=         # the company's NPWP (16 digits), needed for the Coretax file
+HRIS_COMPANY_ID_TKU=       # 22 digits; empty = NPWP + 000000 (the head office)
 HRIS_DEMO=false
 ```
 
@@ -201,7 +206,7 @@ tests on PostgreSQL.
 
 ## What's next
 
-- Payroll files: bank transfer, BPJS report and the Coretax e-Bupot (BPMP) upload
+- The yearly Coretax slips (BPA1, and BP21 for interns and leave payouts)
 - Severance (uang pesangon) by the reason for leaving
 - Time zones per site (WIB, WITA, WIT) for estates outside Jakarta
 - Indonesian language

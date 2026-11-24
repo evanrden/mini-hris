@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AttendanceExportController;
 use App\Http\Controllers\LeaveAttachmentController;
+use App\Http\Controllers\PayrollExportController;
 use App\Http\Controllers\PayslipPdfController;
 use Illuminate\Support\Facades\Route;
 
@@ -21,6 +22,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     // Payroll is salary data (UU PDP): HR and admin only, never the viewer login.
     Route::livewire('payroll', 'pages::payroll.index')->middleware('can:view-salary')->name('payroll.index');
     Route::livewire('payroll/payslips/{payslip}', 'pages::payroll.payslip')->whereNumber('payslip')->middleware('can:view-salary')->name('payroll.payslip');
+    Route::get('payroll/{run}/export/{kind}', PayrollExportController::class)->whereNumber('run')->whereIn('kind', PayrollExportController::KINDS)
+        ->middleware(['can:view-salary', 'throttle:20,1'])->name('payroll.export');
     Route::get('payroll/payslips/{payslip}/pdf', PayslipPdfController::class)->whereNumber('payslip')->middleware(['can:view-salary', 'throttle:30,1'])->name('payroll.payslip.pdf');
     Route::get('overtime/export', [AttendanceExportController::class, 'overtime'])->middleware(['can:view-salary', 'throttle:20,1'])->name('overtime.export');
     Route::get('leave/{id}/attachment', LeaveAttachmentController::class)->whereNumber('id')->middleware('throttle:30,1')->name('leave.attachment');

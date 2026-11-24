@@ -105,6 +105,26 @@ new #[Title('Payroll')] class extends Component {
         ];
     }
 
+    /**
+     * What the export files will leave out, so HR sees it before downloading.
+     *
+     * @return array{bank: list<string>, bpmp: list<string>, bpmp_error: ?string}
+     */
+    #[Computed]
+    public function exportChecks(): array
+    {
+        if (! $this->run || $this->run->isDraft()) {
+            return ['bank' => [], 'bpmp' => [], 'bpmp_error' => null];
+        }
+        $exports = app(\App\Services\PayrollExports::class);
+        $bank = $exports->bankSkipped($this->run);
+        try {
+            return ['bank' => $bank, 'bpmp' => $exports->bpmpRows($this->run)['skipped'], 'bpmp_error' => null];
+        } catch (\RuntimeException $e) {
+            return ['bank' => $bank, 'bpmp' => [], 'bpmp_error' => $e->getMessage()];
+        }
+    }
+
     #[Computed]
     public function items()
     {
@@ -147,7 +167,7 @@ new #[Title('Payroll')] class extends Component {
 
     private function refresh(): void
     {
-        unset($this->run, $this->payslips, $this->totals, $this->items);
+        unset($this->run, $this->payslips, $this->totals, $this->items, $this->exportChecks);
     }
 
     // ---- Run actions -------------------------------------------------------------------
@@ -345,8 +365,22 @@ new #[Title('Payroll')] class extends Component {
                     @endif
                 </flux:text>
             </div>
+            <div class="flex flex-wrap gap-2">
+                @if ($run && $this->totals['count'])
+                    <flux:dropdown position="bottom" align="end">
+                        <flux:button icon="arrow-down-tray" icon:trailing="chevron-down">Files</flux:button>
+                        <flux:menu>
+                            <flux:menu.item icon="table-cells" :href="route('payroll.export', [$run->id, 'summary'])">Payroll summary (Excel){{ $run->isDraft() ? ', draft' : '' }}</flux:menu.item>
+                            @unless ($run->isDraft())
+                                <flux:menu.item icon="building-library" :href="route('payroll.export', [$run->id, 'bank'])">Bank transfer list (CSV)</flux:menu.item>
+                                <flux:menu.item icon="shield-check" :href="route('payroll.export', [$run->id, 'bpjs'])">BPJS contributions (Excel)</flux:menu.item>
+                                <flux:menu.item icon="document-arrow-up" :href="route('payroll.export', [$run->id, 'bpmp-xml'])">Coretax e-Bupot BPMP (XML to upload)</flux:menu.item>
+                                <flux:menu.item icon="document-text" :href="route('payroll.export', [$run->id, 'bpmp-xlsx'])">Coretax e-Bupot BPMP (Excel to check)</flux:menu.item>
+                            @endunless
+                        </flux:menu>
+                    </flux:dropdown>
+                @endif
             @if ($canManage)
-                <div class="flex flex-wrap gap-2">
                     @if (! $run || $run->isDraft())
                         <flux:button icon="calculator" wire:click="calculate" wire:loading.attr="disabled" wire:target="calculate">{{ $run ? 'Calculate again' : 'Calculate payroll' }}</flux:button>
                         @if ($run && $this->totals['count'])
@@ -359,9 +393,26 @@ new #[Title('Payroll')] class extends Component {
                         @endif
                         <flux:button variant="primary" icon="check" wire:click="openPaid">Mark paid</flux:button>
                     @endif
-                </div>
             @endif
+            </div>
         </div>
+
+        @if (session('export_error'))
+            <flux:callout variant="danger" icon="exclamation-triangle" :heading="session('export_error')" />
+        @endif
+        @php $checks = $this->exportChecks; @endphp
+        @if ($checks['bpmp_error'] || $checks['bpmp'] || $checks['bank'])
+            <div class="space-y-1 text-sm text-zinc-600 dark:text-zinc-300">
+                @if ($checks['bpmp_error'])
+                    <div>Coretax file: {{ $checks['bpmp_error'] }}</div>
+                @elseif ($checks['bpmp'])
+                    <div title="{{ implode('; ', $checks['bpmp']) }}">Coretax BPMP leaves out {{ count($checks['bpmp']) }} {{ \Illuminate\Support\Str::plural('person', count($checks['bpmp'])) }}: {{ \Illuminate\Support\Str::limit(implode('; ', $checks['bpmp']), 220) }}</div>
+                @endif
+                @if ($checks['bank'])
+                    <div>Bank list leaves out {{ count($checks['bank']) }}: {{ \Illuminate\Support\Str::limit(implode('; ', $checks['bank']), 220) }}</div>
+                @endif
+            </div>
+        @endif
 
         @php $until = $run?->isDraft() ? $this->payslips->first()?->notes['days']['counted_until'] ?? null : null; @endphp
         @if ($run?->isDraft() && $this->totals['count'] && $until !== $this->monthStart()->endOfMonth()->toDateString())

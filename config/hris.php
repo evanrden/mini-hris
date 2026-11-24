@@ -88,4 +88,11 @@ return [
     */
     'jkk_class' => env('HRIS_JKK_CLASS', 'very_low'),
 
+    /*
+    | The company's NPWP (16 digits) and ID TKU (22 digits; the head office is the NPWP + "000000")
+    | for the Coretax e-Bupot 21 file (BPMP). Without the NPWP that file can't be made.
+    */
+    'company_npwp' => env('HRIS_COMPANY_NPWP'),
+    'company_id_tku' => env('HRIS_COMPANY_ID_TKU'),
+
 ];
