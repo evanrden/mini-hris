@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -22,6 +23,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string $employment_status
  * @property string $ptkp_status the status the tax used (after the PMK 168 Pasal 9 rule for women)
  * @property string $tax_method ter, annual or intern
+ * @property CarbonImmutable|null $settlement_for a final settlement: the month whose exit it settles
  * @property int|null $ter_rate_bp
  * @property string|null $bank_name
  * @property string|null $bank_account_number
@@ -40,7 +42,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property-read Collection<int, PayslipLine> $lines
  */
 #[Fillable(['payroll_run_id', 'employee_id', 'employee_number', 'name', 'department', 'position', 'employment_status',
-    'ptkp_status', 'tax_method', 'ter_rate_bp', 'bank_name', 'bank_account_number', 'bank_account_name', 'earnings',
+    'ptkp_status', 'tax_method', 'settlement_for', 'ter_rate_bp', 'bank_name', 'bank_account_number', 'bank_account_name', 'earnings',
     'tax_gross', 'employee_bpjs', 'employer_bpjs', 'pph21', 'final_tax', 'other_deductions', 'net_pay', 'notes'])]
 class Payslip extends Model
 {
@@ -54,6 +56,7 @@ class Payslip extends Model
         return [
             'bank_account_number' => 'encrypted',
             'notes' => 'array',
+            'settlement_for' => 'immutable_date',
             'ter_rate_bp' => 'integer',
             'earnings' => 'integer',
             'tax_gross' => 'integer',

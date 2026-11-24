@@ -37,7 +37,7 @@
         <tr>
             <td>
                 <h1>{{ $company }}</h1>
-                <div class="muted">Payslip (slip gaji) - {{ $p->run->month->format('F Y') }}</div>
+                <div class="muted">Payslip (slip gaji) - {{ $p->run->month->format('F Y') }}{{ $p->settlement_for ? ' - final settlement, left in '.$p->settlement_for->format('F Y') : '' }}</div>
             </td>
             <td class="num">
                 @if ($p->run->isDraft())

@@ -171,7 +171,7 @@ class PayrollExports
 
     public function bpjs(PayrollRun $run): string
     {
-        $payslips = $this->payslips($run);
+        $payslips = $this->payslips($run)->whereNull('settlement_for')->values();   // a final settlement has no BPJS
         $numbers = Employee::whereIn('id', $payslips->pluck('employee_id'))->get(['id', 'bpjs_ketenagakerjaan_no', 'bpjs_kesehatan_no'])->keyBy('id');
         $codes = [['employer', 'jht'], ['deduction', 'jht'], ['employer', 'jkk'], ['employer', 'jkm'], ['employer', 'jp'], ['deduction', 'jp'], ['employer', 'kes'], ['deduction', 'kes']];
 
@@ -226,6 +226,7 @@ class PayrollExports
         foreach ($this->payslips($run) as $p) {
             $reason = match (true) {
                 $p->tax_method === 'intern' => 'intern: goes on a BP21 (21-100-16)',
+                $p->settlement_for !== null => 'left in '.$p->settlement_for->format('F Y').': cancel that month\'s BPMP and issue the BPA1',
                 $p->tax_method === 'annual' => 'last tax period: goes on the BPA1',
                 ! preg_match('/^\d{16}$/', (string) ($niks[$p->employee_id] ?? '')) => 'no valid NIK on file',
                 default => null,

@@ -58,7 +58,10 @@ the 2026 labour and tax rules. That research is in [`docs/research`](docs/resear
   joins after the last working day starts on the next month's payroll.
 - A locked or paid month stays as it was paid: its attendance, leave, holidays and paid overtime
   can't change. Overtime approved after its month was locked is paid in the next open month as
-  "Overtime from October 2026". Only an admin can unlock, with a reason that stays in the history; a paid month is final.
+  "Overtime from October 2026". A last working day recorded after its month was paid gets a final
+  settlement in the next open month: the yearly tax redone for January to the exit month (the
+  last tax period stays that month, PMK 168/2023), the unused leave, no salary or BPJS, and what
+  to correct in Coretax. Only an admin can unlock, with a reason that stays in the history; a paid month is final.
 - Pay from what the app already knows: pro-rated for joiners and leavers, absent days and unpaid
   leave at a 21st of the wage (PP 36/2021 Pasal 17), long sickness at 75/50/25% and maternity
   months 5-6 at 75% (UU 27/2026), approved overtime, plus THR, bonuses and deductions HR adds
@@ -143,7 +146,7 @@ A few decisions worth knowing about:
   (`LeaveCalendar`), so the attendance page, the dashboard and the recap agree; overtime pay is
   calculated from the attendance when it's needed, so a late import of the scans is included.
 
-Checks: 487 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
+Checks: 491 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
 Actions runs every test on both SQLite and PostgreSQL. The legal rules each have tests with
 worked examples, and the tests were checked by planting bugs to make sure they fail.
 

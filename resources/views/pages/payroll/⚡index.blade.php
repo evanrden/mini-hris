@@ -85,7 +85,7 @@ new #[Title('Payroll')] class extends Component {
         return $this->run->payslips()
             ->when(trim($this->search) !== '', fn ($q) => $q->whereIn('employee_id', Employee::search(trim($this->search))->select('id')))
             ->orderBy('name')->orderBy('id')
-            ->get(['id', 'employee_id', 'employee_number', 'name', 'department', 'position', 'employment_status', 'tax_method',
+            ->get(['id', 'employee_id', 'employee_number', 'name', 'department', 'position', 'employment_status', 'tax_method', 'settlement_for',
                 'ptkp_status', 'ter_rate_bp', 'earnings', 'employee_bpjs', 'employer_bpjs', 'pph21', 'final_tax', 'other_deductions', 'net_pay', 'notes']);
     }
 
@@ -487,6 +487,9 @@ new #[Title('Payroll')] class extends Component {
                             <flux:table.cell class="max-w-56 whitespace-normal">
                                 <div class="font-medium text-zinc-800 dark:text-white">{{ $p->name }}</div>
                                 <div class="text-xs text-zinc-500"><span class="font-mono">{{ $p->employee_number }}</span>{{ $p->department ? ' · '.$p->department : '' }}</div>
+                                @if ($p->settlement_for)
+                                    <flux:badge size="sm" color="zinc" class="mt-0.5">Final settlement: left in {{ $p->settlement_for->format('F Y') }}</flux:badge>
+                                @endif
                                 @if ($warnings)
                                     <div class="mt-0.5 text-xs text-amber-700 dark:text-amber-400" title="{{ implode(' ', $warnings) }}">{{ count($warnings) }} {{ \Illuminate\Support\Str::plural('note', count($warnings)) }} to check</div>
                                 @endif

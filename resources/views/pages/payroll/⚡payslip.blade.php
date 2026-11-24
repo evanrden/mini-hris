@@ -41,6 +41,9 @@ new #[Title('Payslip')] class extends Component {
                 <flux:heading size="xl" level="1">Payslip {{ $p->run->month->format('F Y') }}</flux:heading>
                 <flux:badge size="sm" :color="$statusColor[$p->run->status] ?? 'zinc'">{{ $p->run->statusLabel() }}</flux:badge>
             </div>
+            @if ($p->settlement_for)
+                <flux:text class="mt-1">Final settlement: left in {{ $p->settlement_for->format('F Y') }}, recorded after that month was paid. No salary or BPJS this month.</flux:text>
+            @endif
             @if ($p->run->isDraft())
                 <flux:text class="mt-1">Draft: it changes when the payroll is calculated again.</flux:text>
             @endif
