@@ -347,6 +347,7 @@ class AttendanceSpreadsheet
         // One query for all employees instead of one per row.
         $employees = Employee::get(['id', 'employee_number', 'join_date', 'end_date'])
             ->keyBy(fn (Employee $e) => strtoupper($e->employee_number));
+        $closed = app(PayrollPeriods::class)->closedMonths();
         $seen = [];
 
         // Keys are spreadsheet row numbers; the header is row 1.
@@ -373,6 +374,7 @@ class AttendanceSpreadsheet
                 ! $employee => "Employee {$shown} not found.",
                 ! $date => 'Date is not valid. Use YYYY-MM-DD or DD/MM/YYYY.',
                 $date->isFuture() => 'Date '.$date->toDateString().' is in the future.',
+                isset($closed[$date->format('Y-m')]) => PayrollPeriods::refusal($closed[$date->format('Y-m')], 'attendance in that month'),
                 $date->lt($employee->join_date) => "Date is before {$shown}'s join date (".$employee->join_date->toDateString().').',
                 $employee->end_date && $date->gt($employee->end_date) => "Date is after {$shown}'s last working day (".$employee->end_date->toDateString().').',
                 ! $in => 'Clock in is empty or not a time. Use HH:MM, e.g. 07:45.',

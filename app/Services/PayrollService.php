@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\Role;
 use App\Models\Employee;
+use App\Models\OvertimeRequest;
 use App\Models\PayrollItem;
 use App\Models\PayrollRun;
 use App\Models\User;
@@ -94,6 +95,15 @@ class PayrollService
 
         return DB::transaction(function () use ($run, $by) {
             $run = $this->calculate($run->month, $by);
+            // The overtime on these payslips is paid by this run: it can't be cancelled, and it
+            // isn't paid again as late overtime in a later month.
+            $ids = [];
+            foreach ($run->payslips()->get(['id', 'notes']) as $p) {
+                array_push($ids, ...array_map('intval', $p->notes['overtime_ids'] ?? []));
+            }
+            foreach (array_chunk($ids, 1000) as $chunk) {
+                OvertimeRequest::whereIn('id', $chunk)->whereNull('payroll_run_id')->update(['payroll_run_id' => $run->id]);
+            }
             $run->status = PayrollRun::LOCKED;
             $run->locked_by = $by->id;
             $run->locked_at = now();
@@ -125,13 +135,16 @@ class PayrollService
             throw ValidationException::withMessages(['run' => "{$later->month->format('F Y')} is {$later->statusLabel()} and its yearly tax used this month. Unlock that first."]);
         }
 
-        $run->status = PayrollRun::DRAFT;
-        $run->locked_by = null;
-        $run->locked_at = null;
-        $run->log($by, 'Unlocked', mb_substr($reason, 0, 300));
-        $run->save();
+        return DB::transaction(function () use ($run, $by, $reason) {
+            OvertimeRequest::where('payroll_run_id', $run->id)->update(['payroll_run_id' => null]);   // paid again on relock
+            $run->status = PayrollRun::DRAFT;
+            $run->locked_by = null;
+            $run->locked_at = null;
+            $run->log($by, 'Unlocked', mb_substr($reason, 0, 300));
+            $run->save();
 
-        return $run;
+            return $run;
+        });
     }
 
     public function markPaid(PayrollRun $run, User $by, string $payDate): PayrollRun

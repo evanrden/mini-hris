@@ -62,10 +62,21 @@ class PayrollCalculator
         }
         $countedUntil = $recap['until'];
 
+        // This month's approved overtime that no run has paid yet (a run marks what it paid when
+        // it is locked), and overtime approved after an earlier month was locked.
         $overtime = [];
-        foreach ($this->overtime->forMonth($start)['employees'] as $row) {
-            $overtime[$row['employee']->id] = $row;
+        foreach ($this->overtime->forMonth($start)['lines'] as ['request' => $r, 'pay' => $p]) {
+            if ($r->payroll_run_id !== null) {
+                continue;
+            }
+            $row = $overtime[$r->employee_id] ?? ['ids' => [], 'paid' => 0, 'units' => 0.0, 'amount' => 0];
+            $row['ids'][] = (int) $r->id;
+            $row['paid'] += $p['paid'];
+            $row['units'] += $p['units'];
+            $row['amount'] += $p['amount'];
+            $overtime[$r->employee_id] = $row;
         }
+        $late = $this->overtime->late($start, $ids);
 
         $items = PayrollItem::where('month', $start->toDateString())->whereIn('employee_id', $ids)->orderBy('id')->get()->groupBy('employee_id');
         $leave = $this->leaveCuts($ids, $start, $end);
@@ -90,7 +101,7 @@ class PayrollCalculator
             }
             $out[$e->id] = $this->one($e, $start, $end, $workingDays, $absent[$e->id] ?? 0.0, $countedUntil,
                 $leave[$e->id] ?? ['unpaid' => 0.0, 'sick' => 0.0, 'sick_days' => 0, 'maternity' => 0],
-                $overtime[$e->id] ?? null, $items->get($e->id) ?? collect(), $previous[$e->id] ?? null, $missingMonths);
+                $overtime[$e->id] ?? null, $items->get($e->id) ?? collect(), $previous[$e->id] ?? null, $missingMonths, $late[$e->id] ?? []);
         }
 
         return $out;
@@ -103,10 +114,12 @@ class PayrollCalculator
      * @param  Collection<int, PayrollItem>  $items
      * @param  array{tax_gross: int, pph21: int, pension: int, months: int, status: string}|null  $previous
      * @param  list<string>  $missingMonths
+     * @param  list<array{month: CarbonImmutable, ids: list<int>, paid: int, units: float, amount: int}>  $late
      * @return Result
      */
     private function one(Employee $e, CarbonImmutable $start, CarbonImmutable $end, array $workingDays, float $absent,
-        ?CarbonImmutable $countedUntil, array $leave, ?array $overtime, Collection $items, ?array $previous, array $missingMonths): array
+        ?CarbonImmutable $countedUntil, array $leave, ?array $overtime, Collection $items, ?array $previous, array $missingMonths,
+        array $late = []): array
     {
         $lines = [];
         $notes = [];
@@ -167,6 +180,12 @@ class PayrollCalculator
             $add('earning', 'overtime', 'Overtime', (int) $overtime['amount'],
                 $num(round($overtime['paid'] / 60, 2)).' h, '.$num($overtime['units']).' rate hours', true, 'other_benefit');
         }
+        foreach ($late as $l) {
+            // Taxed now, when it is paid; never part of the BPJS wage.
+            $add('earning', 'overtime_late', "Overtime from {$l['month']->format('F Y')}", (int) $l['amount'],
+                $num(round($l['paid'] / 60, 2)).' h, '.$num($l['units']).' rate hours, approved after that month was locked', true, 'other_benefit');
+        }
+        $overtimeIds = array_merge($overtime['ids'] ?? [], ...array_column($late, 'ids'));
         foreach ($items->whereIn('type', ['thr', 'bonus', 'other_income']) as $item) {
             $add('earning', $item->type, $item->label(), $item->amount, $item->note, true, $item->type === 'other_income' ? 'other_benefit' : 'bonus_thr');
         }
@@ -297,6 +316,7 @@ class PayrollCalculator
                 'pph21' => $pph21, 'final_tax' => $finalTax, 'other_deductions' => $other, 'net_pay' => $net,
                 'notes' => ['warnings' => array_values(array_filter($notes, 'is_string')), 'annual' => $notes['annual'] ?? null,
                     'bpjs' => ['wage' => $bpjsWage, 'jp_base' => $bpjs['jp_base'], 'kes_base' => $bpjs['kes_base']],   // for the BPJS report
+                    'overtime_ids' => $overtimeIds,   // marked as paid by this run when it is locked
                     'days' => ['working' => $monthDays, 'employed' => $employedDays, 'absent' => $absent, 'unpaid_leave' => $leave['unpaid'],
                         'counted_until' => $countedUntil?->toDateString()]],
             ],

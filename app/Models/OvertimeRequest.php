@@ -30,12 +30,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int|null $decided_by
  * @property CarbonImmutable|null $decided_at
  * @property string|null $decision_note
+ * @property int|null $payroll_run_id the run that paid it (set when that run is locked)
  * @property int|null $cancelled_by
  * @property CarbonImmutable|null $cancelled_at
  * @property-read Employee $employee
+ * @property-read PayrollRun|null $payrollRun
  */
 #[Fillable(['employee_id', 'date', 'start_time', 'end_time', 'break_minutes', 'planned_minutes', 'reason', 'status',
-    'ordered_by', 'consent_at', 'consent_by', 'decided_by', 'decided_at', 'decision_note', 'cancelled_by', 'cancelled_at'])]
+    'ordered_by', 'consent_at', 'consent_by', 'decided_by', 'decided_at', 'decision_note', 'cancelled_by', 'cancelled_at', 'payroll_run_id'])]
 class OvertimeRequest extends Model
 {
     use HasPlainDates;
@@ -76,6 +78,12 @@ class OvertimeRequest extends Model
     public function employee(): BelongsTo
     {
         return $this->belongsTo(Employee::class);
+    }
+
+    /** @return BelongsTo<PayrollRun, $this> the run that paid it */
+    public function payrollRun(): BelongsTo
+    {
+        return $this->belongsTo(PayrollRun::class);
     }
 
     /** @return BelongsTo<User, $this> */

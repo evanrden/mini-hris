@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Employee;
 use App\Models\OvertimeRequest;
+use App\Models\PayrollRun;
 use App\Models\User;
 use App\Support\OvertimeRules;
 use App\Support\WorkTime;
@@ -95,6 +96,10 @@ class OvertimeService
         }
         if ($day['cuti_bersama']) {
             $warnings[] = 'Cuti bersama: paid like a holiday (Kemnaker guidance of 16 Nov 2026).';
+        }
+        if ($closed = app(PayrollPeriods::class)->firstClosed($date)) {
+            $warnings[] = "{$closed->month->format('F Y')}'s payroll is ".strtolower($closed->statusLabel())
+                .': this overtime is paid with the next open month, as \'Overtime from '.$closed->month->format('F Y').'\'.';
         }
 
         return ['minutes' => max(0, $minutes), 'day' => $day, 'errors' => $errors, 'warnings' => $warnings];
@@ -215,6 +220,10 @@ class OvertimeService
             $request->refresh();
             if (! in_array($request->status, [OvertimeRequest::PENDING, OvertimeRequest::APPROVED], true)) {
                 throw ValidationException::withMessages(['request' => 'This request was already '.strtolower($request->statusLabel()).'.']);
+            }
+            if ($request->payroll_run_id !== null && ($run = PayrollRun::find($request->payroll_run_id))) {
+                throw ValidationException::withMessages(['request' => "This overtime is on {$run->month->format('F Y')}'s payroll, which is "
+                    .strtolower($run->statusLabel()).', so it can\'t be cancelled. '.($run->isPaid() ? 'Correct the pay with an item in the next month.' : 'An admin can unlock that month first.')]);
             }
             $request->update(['status' => OvertimeRequest::CANCELLED, 'cancelled_by' => $by->id, 'cancelled_at' => now()]);
         });

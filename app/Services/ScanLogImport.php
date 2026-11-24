@@ -149,6 +149,7 @@ class ScanLogImport
         }
 
         $stored = $this->storedScans($days);
+        $closed = app(PayrollPeriods::class)->closedMonths();
         $result = ['layout' => 'scans', 'rows' => [], 'errors' => $errors, 'scans' => $scans, 'known_scans' => 0, 'unused_scans' => 0, 'duplicate_scans' => 0, 'stored_scans' => 0];
 
         foreach ($days as $dayKey => $day) {
@@ -167,6 +168,7 @@ class ScanLogImport
             $latest = array_reduce(array_keys($day['scans']), fn (?string $max, string $t) => $max === null || $t > $max ? $t : $max);
 
             $error = match (true) {
+                isset($closed[$date->format('Y-m')]) => "{$label} on {$day['date']}: ".PayrollPeriods::refusal($closed[$date->format('Y-m')], 'attendance in that month'),
                 $date->lt($employee->join_date) => "{$label} on {$day['date']} is before the join date (".$employee->join_date->toDateString().').',
                 $employee->end_date && $date->gt($employee->end_date) => "{$label} on {$day['date']} is after the last working day (".$employee->end_date->toDateString().').',
                 $latest !== null && CarbonImmutable::parse($latest)->isFuture() => "{$label} has a scan on {$day['date']} that is later than now.",

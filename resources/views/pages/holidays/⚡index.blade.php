@@ -76,6 +76,9 @@ new #[Title('Holidays')] class extends Component {
             'newName.not_regex' => 'The name cannot start with = + - or @.',
         ], ['newDate' => 'date', 'newName' => 'name']);
 
+        if ($closed = app(\App\Services\PayrollPeriods::class)->firstClosed($this->newDate)) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['newDate' => \App\Services\PayrollPeriods::refusal($closed, 'the days off in that month')]);
+        }
         $holiday = Holiday::create(['date' => $this->newDate, 'name' => $this->newName, 'type' => Holiday::COMPANY]);
         $recount = app(LeaveService::class)->recountDay($holiday->date, auth()->user(), "{$holiday->name} added as a holiday");
 
@@ -92,6 +95,11 @@ new #[Title('Holidays')] class extends Component {
         $this->authorize('manage-hr');
 
         $holiday = Holiday::where('type', Holiday::COMPANY)->findOrFail($id);
+        if ($closed = app(\App\Services\PayrollPeriods::class)->firstClosed($holiday->date)) {
+            Flux::toast(variant: 'danger', text: \App\Services\PayrollPeriods::refusal($closed, 'the days off in that month'));
+
+            return;
+        }
         $holiday->delete();
         $recount = app(LeaveService::class)->recountDay($holiday->date, auth()->user(), "{$holiday->name} removed from the holidays");
 

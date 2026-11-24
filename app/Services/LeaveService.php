@@ -75,6 +75,10 @@ class LeaveService
         if ($employee->end_date && $end->gt($employee->end_date)) {
             $errors['end'] = "{$employee->name}'s last working day is {$employee->end_date->format('d M Y')}.";
         }
+        // Leave in a month whose payroll is final would no longer match what was paid.
+        if ($closed = app(PayrollPeriods::class)->firstClosed($start, $end)) {
+            $errors['start'] ??= PayrollPeriods::refusal($closed, 'leave in that month');
+        }
         if ($halfDay && (! $type->half_day || ! $start->eq($end))) {
             $errors['halfDay'] = $type->half_day ? 'A half day is a single day.' : "{$type->name} can't be taken as a half day.";
         }
@@ -314,6 +318,9 @@ class LeaveService
             $request->refresh();
             if (! in_array($request->status, [LeaveRequest::PENDING, LeaveRequest::APPROVED], true)) {
                 throw ValidationException::withMessages(['request' => 'This request was already '.strtolower($request->statusLabel()).'.']);
+            }
+            if ($request->isApproved() && ($closed = app(PayrollPeriods::class)->firstClosed($request->start_date, $request->end_date))) {
+                throw ValidationException::withMessages(['request' => PayrollPeriods::refusal($closed, 'leave in that month')]);
             }
             if ($request->isApproved()) {
                 $this->balances->reverse($request, $by, 'Cancelled: days returned');

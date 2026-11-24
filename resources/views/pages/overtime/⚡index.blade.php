@@ -75,12 +75,19 @@ new #[Title('Overtime')] class extends Component {
     #[Computed]
     public function requests()
     {
-        return OvertimeRequest::with(['employee:id,name,employee_number,base_salary,fixed_allowance', 'decider:id,name', 'canceller:id,name'])
+        return OvertimeRequest::with(['employee:id,name,employee_number,base_salary,fixed_allowance', 'decider:id,name', 'canceller:id,name', 'payrollRun:id,month'])
             ->when($this->status !== 'all', fn ($q) => $q->where('status', $this->status))
             ->when(trim($this->search) !== '', fn ($q) => $q->whereIn('employee_id', Employee::search(trim($this->search))->select('id')))
             ->orderBy('date', $this->status === 'pending' ? 'asc' : 'desc')
             ->orderBy('start_time')->orderByDesc('id')
             ->paginate(25);
+    }
+
+    /** @return array<string, \App\Models\PayrollRun> months whose payroll is locked or paid */
+    #[Computed]
+    public function closedMonths(): array
+    {
+        return app(\App\Services\PayrollPeriods::class)->closedMonths();
     }
 
     /** Paid time and pay for the requests on this page (one attendance query). */
@@ -389,6 +396,11 @@ new #[Title('Overtime')] class extends Component {
                                 @endif
                                 @if ($r->decider)
                                     <div class="mt-0.5 max-w-48 truncate text-xs text-zinc-500">{{ $r->status === 'rejected' ? 'Rejected' : 'Approved' }} by {{ $r->decider->name }}</div>
+                                @endif
+                                @if ($r->payrollRun)
+                                    <div class="mt-0.5 text-xs text-zinc-500">On the {{ $r->payrollRun->month->format('F Y') }} payroll</div>
+                                @elseif ($r->isApproved() && isset($this->closedMonths[$r->date->format('Y-m')]))
+                                    <div class="mt-0.5 text-xs text-amber-700 dark:text-amber-400">Approved after {{ $r->date->format('F') }} was locked: paid with the next open month</div>
                                 @endif
                                 @if ($r->canceller)
                                     <div class="max-w-48 truncate text-xs text-zinc-500">Cancelled by {{ $r->canceller->name }}{{ $r->cancelled_at ? ', '.$r->cancelled_at->format('j M') : '' }}</div>
