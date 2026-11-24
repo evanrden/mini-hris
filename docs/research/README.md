@@ -18,6 +18,10 @@ Later topic reports:
   late pay), UU 27/2026 Ps 135, 149 and 150, PMK 168/2023 (PPh 21 for joiners, leavers and women),
   PP 68/2009 (leave payout), BPJS rounding and interns, the Coretax files, how five HRIS products
   run payroll, and the design for Mini HRIS.
+- `17`, with `17b`, `17c` and `17d`: changes after a month is locked (late overtime, late leaving
+  dates), starting payroll mid-year, when a month can be locked, BPJS in the join month and JP
+  after the pension age (PMK 168 Ps 1, 15, 19, 21; PP 36 Ps 55, 61, 63; PP 45/2015 Ps 15;
+  Permenaker 29/2015), with how the products handle each.
 
 Numbers marked unverified in the source reports need checking against the regulation PDF before they go into code. The TER tables need this most, because they were copied from a poor scan.
 
