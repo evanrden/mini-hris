@@ -103,6 +103,8 @@ class PayrollLockedMonthsTest extends TestCase
         $november = $this->service()->calculate(CarbonImmutable::parse('2026-11-01'), $this->admin)->payslips()->with('lines')->first();
         $line = $november->lines->firstWhere('code', 'overtime_late');
         $this->assertSame(['Overtime from October 2026', $amount, true], [$line->label, $line->amount, $line->taxable]);
+        $this->assertContains('Overtime from October 2026 is paid after its payday: from the 4th day late a fine of 5% a day is due, then 1% a day more, up to 50%, and the overtime is still owed (PP 36/2021 Pasal 61). Add it as other income if it applies.',
+            $november->notes['warnings']);
         $this->assertSame(0, $november->line('overtime'));
 
         // Locking November marks it paid there; December doesn't pay it again; unlocking undoes the mark.

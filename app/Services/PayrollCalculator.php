@@ -113,6 +113,20 @@ class PayrollCalculator
     }
 
     /**
+     * Overtime is part of the wage, due on the agreed payday (PP 36/2021 Pasal 55): paid a month
+     * later, the late-pay fine may apply. The app doesn't know the agreed payday, so it warns.
+     *
+     * @param  list<array{month: CarbonImmutable, ids: list<int>, paid: int, units: float, amount: int}>  $late
+     */
+    private static function lateOvertimeNote(array $late): string
+    {
+        $months = implode(', ', array_map(fn (array $l) => $l['month']->format('F Y'), $late));
+
+        return "Overtime from {$months} is paid after its payday: from the 4th day late a fine of 5% a day is due, then 1% a day more, "
+            .'up to 50%, and the overtime is still owed (PP 36/2021 Pasal 61). Add it as other income if it applies.';
+    }
+
+    /**
      * Final settlements: people whose last working day was recorded after that month's payroll
      * was locked and paid, so their exit month was paid by TER as a normal month. The last tax
      * period stays the exit month (PMK 168/2023 Pasal 1 angka 18, 15(1)): the yearly tax is
@@ -196,6 +210,9 @@ class PayrollCalculator
             $add('earning', 'overtime_late', "Overtime from {$l['month']->format('F Y')}", (int) $l['amount'],
                 $num(round($l['paid'] / 60, 2)).' h, '.$num($l['units']).' rate hours, approved after that month was locked', true, 'other_benefit');
             $lateGross += (int) $l['amount'];
+        }
+        if ($late) {
+            $notes[] = self::lateOvertimeNote($late);
         }
 
         // The yearly tax of the last tax period, as it should have been in the exit month.
@@ -347,6 +364,9 @@ class PayrollCalculator
             // Taxed now, when it is paid; never part of the BPJS wage.
             $add('earning', 'overtime_late', "Overtime from {$l['month']->format('F Y')}", (int) $l['amount'],
                 $num(round($l['paid'] / 60, 2)).' h, '.$num($l['units']).' rate hours, approved after that month was locked', true, 'other_benefit');
+        }
+        if ($late) {
+            $notes[] = self::lateOvertimeNote($late);
         }
         $overtimeIds = array_merge($overtime['ids'] ?? [], ...array_column($late, 'ids'));
         foreach ($items->whereIn('type', ['thr', 'bonus', 'other_income']) as $item) {

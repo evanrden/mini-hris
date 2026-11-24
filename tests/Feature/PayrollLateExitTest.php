@@ -9,6 +9,7 @@ use App\Models\PayrollRun;
 use App\Models\Payslip;
 use App\Models\User;
 use App\Services\LeaveBalances;
+use App\Services\OvertimeService;
 use App\Services\PayrollExports;
 use App\Services\PayrollService;
 use App\Support\WorkTime;
@@ -108,6 +109,10 @@ class PayrollLateExitTest extends TestCase
     public function test_salary_paid_after_the_last_working_day_is_flagged_not_deducted(): void
     {
         $this->paidThroughSeptember();
+        $overtime = app(OvertimeService::class);
+        $r = $overtime->file(['employee_id' => $this->e->id, 'date' => '2026-09-14', 'start_time' => '17:00', 'end_time' => '19:00',
+            'break_minutes' => 0, 'reason' => 'Handover', 'consent' => true], $this->admin);
+        $overtime->approve($r, $this->admin);   // approved after September was locked
         $this->e->update(['end_date' => '2026-09-15']);
         $after = 0;
         for ($d = CarbonImmutable::parse('2026-09-16'); $d->month === 9; $d = $d->addDay()) {
@@ -117,6 +122,9 @@ class PayrollLateExitTest extends TestCase
         $p = $this->october();
         $this->assertStringContainsString("September 2026 paid {$after} working days after the last working day: about Rp ", implode(' ', $p->notes['warnings']));
         $this->assertSame(0, $p->other_deductions);
+        $this->assertGreaterThan(0, $p->line('overtime_late'));   // in the yearly tax of September
+        $this->assertSame($p->line('overtime_late'), $p->tax_gross);
+        $this->assertStringContainsString('Overtime from September 2026 is paid after its payday', implode(' ', $p->notes['warnings']));
     }
 
     public function test_a_locked_exit_month_is_unlocked_first_and_a_later_paid_month_blocks_it(): void
