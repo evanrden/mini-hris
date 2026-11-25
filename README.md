@@ -251,6 +251,33 @@ after a quiet spell takes about a minute, and a free database expires 30 days af
 created. For a demo link on a CV that is usually fine; moving to a paid plan, Railway or Fly is
 a change of environment values, not of code.
 
+### No card at all: a Hugging Face Space and a Neon database
+
+Render asks some new accounts for a card to verify them, even for free services. This route
+needs no card anywhere, only two e-mail sign-ups:
+
+1. **Database:** sign up at [neon.com](https://neon.com), create a project in Singapore and copy
+   the connection string (`postgresql://user:password@host/dbname?sslmode=require`).
+2. **Space:** sign up at [huggingface.co](https://huggingface.co), then **New Space** → name it
+   `mini-hris`, SDK **Docker**, visibility **Public**, hardware **CPU basic (free)**.
+3. In the Space's **Settings → Variables and secrets**, add the values from the checklist below:
+   `APP_KEY`, `APP_URL` (`https://<user>-mini-hris.hf.space`), `DB_CONNECTION=pgsql`, `DB_URL`
+   (the Neon string), `HRIS_DEMO=true`, `HRIS_TRUSTED_PROXIES=*`, `SESSION_SECURE_COOKIE=true`,
+   `HRIS_BLIND_INDEX_KEY`, `PASSKEYS_USER_HANDLE_SECRET`.
+4. Create a write token at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens),
+   save it as `deploy/huggingface/token.txt` (git-ignored), and run:
+
+   ```bash
+   deploy/huggingface/push-space.sh <your-hf-username>
+   ```
+
+   The script pushes the code with the Space's own `README.md` (the YAML block Hugging Face
+   needs), and the Space builds the same `Dockerfile`.
+
+A free Space sleeps after a long quiet spell and wakes on the next visit, and its disk is wiped
+on every restart, so uploaded sick-note letters do not survive — the rest of the data lives in
+Neon.
+
 ### Any other host, step by step
 
 The checklist below is what the code expects; `.env.example` has the same values ready to copy.

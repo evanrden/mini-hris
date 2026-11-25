@@ -38,3 +38,6 @@ yarn-error.log
 /boost.json
 /opencode.json
 /opencode.jsonc
+
+# Hugging Face write token (never commit)
+/deploy/huggingface/token.txt
