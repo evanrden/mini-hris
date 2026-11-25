@@ -35,7 +35,7 @@ class EmployeeFactory extends Factory
         return [
             // A counter, not faker's unique()->numberBetween(1, 9999): that gave up with "maximum
             // retries of 10000 reached" well before 1,000 rows (review 7, data L4).
-            'employee_number' => sprintf('EMP-%04d', self::$nextNumber = self::$nextNumber % 9999 + 1),
+            'employee_number' => sprintf('EMP-%04d', self::nextNumber()),
             'name' => $name,
             'email' => self::emailFor($name),
             'phone' => '08'.$this->faker->numerify('##########'),
@@ -82,7 +82,18 @@ class EmployeeFactory extends Factory
     private static array $emails = [];
 
     /** Employee numbers are handed out in order, so 1,000 of them never clash. */
-    private static int $nextNumber = 0;
+    private static ?int $nextNumber = null;
+
+    /**
+     * The next free number. It starts after whatever is already in the database (the demo seeder
+     * hands out EMP-0001 and up itself), so adding people to a seeded database works too.
+     */
+    private static function nextNumber(): int
+    {
+        self::$nextNumber ??= (int) substr((string) Employee::max('employee_number'), 4);
+
+        return self::$nextNumber = self::$nextNumber % 9999 + 1;
+    }
 
     /** "Sari Jasmin Mandasari M.Farm" -> sari.mandasari@mini-hris.test (titles left out), numbered when taken. */
     public static function emailFor(string $name): string

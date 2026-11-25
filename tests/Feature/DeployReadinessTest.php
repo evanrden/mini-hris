@@ -28,12 +28,16 @@ class DeployReadinessTest extends TestCase
         ]));
     }
 
-    public function test_behind_a_tls_proxy_the_pages_load_their_assets_over_https(): void
+    public function test_behind_a_tls_proxy_the_pages_build_https_urls(): void
     {
         $html = $this->behindProxy()->getContent();
 
-        $this->assertStringContainsString('https://demo.example.com/build/', $html);
-        $this->assertStringNotContainsString('http://demo.example.com/build/', $html);   // mixed content: a dead page
+        // Asset, form and Livewire URLs: on an https page the browser blocks anything http
+        // (unstyled page, dead buttons). Not asserted on /build/: a running `npm run dev` serves
+        // the assets from the Vite dev server instead.
+        $this->assertStringContainsString('action="https://demo.example.com/login"', $html);
+        $this->assertStringContainsString('data-update-uri="https://demo.example.com/livewire/update"', $html);
+        $this->assertStringNotContainsString('http://demo.example.com', $html);
     }
 
     public function test_behind_a_tls_proxy_the_visitor_ip_is_not_the_proxy(): void
@@ -69,8 +73,8 @@ class DeployReadinessTest extends TestCase
 
         $html = $this->behindProxy()->getContent();   // the request comes from 10.0.0.1
 
-        $this->assertStringContainsString('http://demo.example.com/build/', $html);
-        $this->assertStringNotContainsString('https://demo.example.com/build/', $html);
+        $this->assertStringContainsString('action="http://demo.example.com/login"', $html);
+        $this->assertStringNotContainsString('https://demo.example.com', $html);
     }
 
     /** A 5 MB .xlsx can hold millions of cells; reading them all is a free way to kill the server. */
