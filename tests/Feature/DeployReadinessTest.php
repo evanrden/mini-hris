@@ -37,7 +37,7 @@ class DeployReadinessTest extends TestCase
         // the assets from the Vite dev server instead.
         $this->assertStringContainsString('action="https://demo.example.com/login"', $html);
         $this->assertStringContainsString('data-update-uri="https://demo.example.com/livewire/update"', $html);
-        $this->assertStringNotContainsString('http://demo.example.com', $html);
+        $this->assertStringNotContainsString('action="http://demo.example.com', $html);
     }
 
     public function test_behind_a_tls_proxy_the_visitor_ip_is_not_the_proxy(): void
@@ -73,8 +73,11 @@ class DeployReadinessTest extends TestCase
 
         $html = $this->behindProxy()->getContent();   // the request comes from 10.0.0.1
 
+        // Scoped to the URLs the app itself builds: Laravel's Vite helper keeps a static cache
+        // of the asset tags, so in one test process they can still carry the other test's scheme.
         $this->assertStringContainsString('action="http://demo.example.com/login"', $html);
-        $this->assertStringNotContainsString('https://demo.example.com', $html);
+        $this->assertStringContainsString('data-update-uri="http://demo.example.com/livewire/update"', $html);
+        $this->assertStringNotContainsString('action="https://demo.example.com', $html);
     }
 
     /** A 5 MB .xlsx can hold millions of cells; reading them all is a free way to kill the server. */
@@ -116,5 +119,37 @@ class DeployReadinessTest extends TestCase
 
         $this->assertCount(AttendanceSpreadsheet::MAX_ERRORS + 1, $result['errors']);
         $this->assertSame('and 25 more problems: fix these first, then upload the file again.', end($result['errors'])['message']);
+    }
+
+    /**
+     * The container and the Render blueprint are part of the app: an edit that turns the debug
+     * screen on, or drops the database or the proxy setting, would ship a broken or leaky demo.
+     */
+    public function test_the_deploy_files_say_what_production_needs(): void
+    {
+        $blueprint = file_get_contents(base_path('render.yaml'));
+
+        foreach ([
+            'APP_ENV' => 'production',
+            'APP_DEBUG' => '"false"',
+            'DB_CONNECTION' => 'pgsql',
+            'SESSION_SECURE_COOKIE' => '"true"',
+            'LOG_LEVEL' => 'warning',
+        ] as $key => $value) {
+            $this->assertMatchesRegularExpression("/key: {$key}\s+value: ".preg_quote($value, '/').'/', $blueprint, "render.yaml: {$key}");
+        }
+
+        $this->assertStringContainsString('property: connectionString', $blueprint);   // DB_URL
+        $this->assertStringContainsString('HRIS_TRUSTED_PROXIES', $blueprint);         // https behind the proxy
+        $this->assertStringContainsString('healthCheckPath: /up', $blueprint);
+
+        // The demo seeds itself on the first boot, so faker has to be a real dependency and not
+        // a dev one: `composer install --no-dev` runs in the image.
+        $composer = json_decode(file_get_contents(base_path('composer.json')), true);
+        $this->assertArrayHasKey('fakerphp/faker', $composer['require']);
+
+        $entrypoint = file_get_contents(base_path('docker/entrypoint.sh'));
+        $this->assertStringContainsString('migrate --force', $entrypoint);
+        $this->assertStringContainsString('schedule:work', $entrypoint);   // no cron on a free plan
     }
 }

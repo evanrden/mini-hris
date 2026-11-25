@@ -1,0 +1,69 @@
+# Render blueprint: a web service and a PostgreSQL database, both on the free plan.
+# In the Render dashboard: New > Blueprint > pick this repository. Set APP_KEY when it asks
+# (php artisan key:generate --show, or any "base64:..." key). Free plan caveats: the service
+# sleeps after 15 minutes without traffic (the next visit takes about a minute), and a free
+# database expires 30 days after it is created.
+services:
+  - type: web
+    name: mini-hris
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /up
+    autoDeployTrigger: commit
+    envVars:
+      - key: APP_KEY
+        sync: false                 # paste your own, and keep it: the NIKs are encrypted with it
+      - key: APP_NAME
+        value: Mini HRIS
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      - key: APP_URL
+        fromService:
+          type: web
+          name: mini-hris
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: APP_TIMEZONE
+        value: Asia/Jakarta
+      - key: APP_FAKER_LOCALE
+        value: id_ID
+      - key: LOG_LEVEL
+        value: warning
+      - key: LOG_STACK
+        value: daily
+      - key: DB_CONNECTION
+        value: pgsql
+      - key: DB_URL
+        fromDatabase:
+          name: mini-hris-db
+          property: connectionString
+      - key: SESSION_DRIVER
+        value: database
+      - key: SESSION_SECURE_COOKIE
+        value: "true"
+      - key: SESSION_ENCRYPT
+        value: "true"
+      - key: CACHE_STORE
+        value: database
+      - key: QUEUE_CONNECTION
+        value: database
+      - key: MAIL_MAILER
+        value: log                  # no password-reset mails; create logins with hris:user
+      - key: HRIS_DEMO
+        value: "true"               # fake data and shared logins. NEVER for a real company
+      - key: HRIS_TRUSTED_PROXIES
+        value: "*"                  # Render terminates TLS in front of the container
+      - key: HRIS_BLIND_INDEX_KEY
+        generateValue: true         # set once; changing it needs php artisan hris:rehash-nik
+      - key: PASSKEYS_USER_HANDLE_SECRET
+        generateValue: true
+      - key: HRIS_COMPANY_NPWP
+        value: "0123456789012345"   # made up, for the demo Coretax file
+
+databases:
+  - name: mini-hris-db
+    databaseName: mini_hris
+    plan: free
+    region: singapore

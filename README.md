@@ -154,7 +154,7 @@ A few decisions worth knowing about:
   (`LeaveCalendar`), so the attendance page, the dashboard and the recap agree; overtime pay is
   calculated from the attendance when it's needed, so a late import of the scans is included.
 
-Checks: 523 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
+Checks: 524 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
 Actions runs every test on both SQLite and PostgreSQL, and `composer audit` reports known
 problems in the packages. The legal rules each have tests with worked examples, and the tests
 were checked by planting bugs to make sure they fail.
@@ -230,9 +230,30 @@ tests on PostgreSQL.
 
 ## Putting it online
 
-The app runs on any PHP 8.4+ host with PostgreSQL: a small VPS with nginx and PHP-FPM, or a
-platform like Railway or Fly. The checklist below is what the code expects; `.env.example` has
-the same values ready to copy.
+The app runs on any PHP 8.4+ host with PostgreSQL: a small VPS with nginx and PHP-FPM, a
+platform like Render, Railway or Fly, or anything that runs the `Dockerfile` in this repository
+(Node builds the assets, Composer installs PHP, FrankenPHP serves it).
+
+### The quick way: Render's free plan
+
+1. Push this repository to GitHub and sign up at [render.com](https://render.com) (no card for
+   the free plan).
+2. **New → Blueprint**, pick the repository. Render reads `render.yaml`: one web service and one
+   PostgreSQL database, both free.
+3. It asks for `APP_KEY`. Generate one locally with `php artisan key:generate --show` and paste
+   it (`base64:...`). Keep it: NIKs, NPWPs and bank accounts are encrypted with it.
+4. First deploy takes about five minutes. The container migrates, seeds the demo data
+   (`HRIS_DEMO=true` in the blueprint) and serves the site; log in with the demo accounts shown
+   on the login page.
+
+What "free" costs you: the service sleeps after 15 minutes without traffic, so the first visit
+after a quiet spell takes about a minute, and a free database expires 30 days after it is
+created. For a demo link on a CV that is usually fine; moving to a paid plan, Railway or Fly is
+a change of environment values, not of code.
+
+### Any other host, step by step
+
+The checklist below is what the code expects; `.env.example` has the same values ready to copy.
 
 1. **The basics.** `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` with `https`,
    `LOG_LEVEL=warning` and `LOG_STACK=daily` (a failed query's message can hold names, so logs
