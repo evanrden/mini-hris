@@ -11,7 +11,9 @@ use Livewire\Attributes\Url;
 use Livewire\Component;
 
 new #[Title('Holidays')] class extends Component {
-    #[Url] public int $year = 0;
+    // A string, not an int: a crafted Livewire update that sets "abc" on an int property is a
+    // 500 (review 7, security L1). The URL form ?year=abc was already handled.
+    #[Url] public string $year = '';
 
     // "Add a company holiday" form
     public string $newDate = '';
@@ -29,12 +31,12 @@ new #[Title('Holidays')] class extends Component {
 
     public function shiftYear(int $years): void
     {
-        $this->year = $this->validYear($this->year + ($years <=> 0));
+        $this->year = $this->validYear((string) ((int) $this->year + ($years <=> 0)));
     }
 
-    private function validYear(int $year): int
+    private function validYear(string $year): string
     {
-        return $year >= 2000 && $year <= 2100 ? $year : (int) today()->year;
+        return ctype_digit($year) && (int) $year >= 2000 && (int) $year <= 2100 ? $year : (string) today()->year;
     }
 
     #[Computed]
@@ -84,7 +86,7 @@ new #[Title('Holidays')] class extends Component {
 
         Flux::toast(variant: 'success', text: "{$holiday->name} on {$holiday->date->translatedFormat('d M Y')} is now a day off.".$this->leaveNote($recount));
         $this->warnShort($recount);
-        $this->year = $holiday->date->year;
+        $this->year = (string) $holiday->date->year;
         $this->reset('newDate', 'newName');
         unset($this->holidays, $this->summary);
     }

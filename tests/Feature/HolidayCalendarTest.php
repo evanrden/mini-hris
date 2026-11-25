@@ -140,11 +140,12 @@ class HolidayCalendarTest extends TestCase
         $this->actingAs(User::factory()->viewer()->create());
 
         Livewire::test('pages::holidays.index')
-            ->assertSet('year', 2026)
+            ->assertSet('year', '2026')
             ->assertSee('17 national holidays, 8 cuti bersama, 0 company holidays')
             ->assertSee('SKB 3 Menteri No. 1497/2025')
-            ->call('shiftYear', 1)->assertSet('year', 2027)->assertSee('Isra Mikraj Nabi Muhammad SAW')
-            ->call('shiftYear', 1)->assertSet('year', 2028)->assertSee('No official calendar for 2028 yet')
-            ->set('year', 99999)->assertSet('year', 2026);
+            ->call('shiftYear', 1)->assertSet('year', '2027')->assertSee('Isra Mikraj Nabi Muhammad SAW')
+            ->call('shiftYear', 1)->assertSet('year', '2028')->assertSee('No official calendar for 2028 yet')
+            ->set('year', 99999)->assertSet('year', '2026')
+            ->set('year', 'abc')->assertSet('year', '2026');   // a crafted update, not a URL
     }
 }

@@ -155,8 +155,13 @@ A few decisions worth knowing about:
   calculated from the attendance when it's needed, so a late import of the scans is included.
 
 Checks: 523 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
-Actions runs every test on both SQLite and PostgreSQL. The legal rules each have tests with
-worked examples, and the tests were checked by planting bugs to make sure they fail.
+Actions runs every test on both SQLite and PostgreSQL, and `composer audit` reports known
+problems in the packages. The legal rules each have tests with worked examples, and the tests
+were checked by planting bugs to make sure they fail.
+
+All data in this repository is made up: the demo company, the NIK and NPWP numbers in the seeds
+and tests are built from an area code and a date (fake, but the right shape), never copied from
+a real person.
 
 ## Running it locally
 
@@ -230,11 +235,13 @@ platform like Railway or Fly. The checklist below is what the code expects; `.en
 the same values ready to copy.
 
 1. **The basics.** `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` with `https`,
-   `LOG_LEVEL=warning`. `php artisan key:generate` once; keep that `APP_KEY` safe, because NIKs,
-   NPWPs and bank accounts are encrypted with it. Set `HRIS_BLIND_INDEX_KEY` and
+   `LOG_LEVEL=warning` and `LOG_STACK=daily` (a failed query's message can hold names, so logs
+   shouldn't be kept for ever). `php artisan key:generate` once; keep that `APP_KEY` safe, because
+   NIKs, NPWPs and bank accounts are encrypted with it. Set `HRIS_BLIND_INDEX_KEY` and
    `PASSKEYS_USER_HANDLE_SECRET` once as well: both fall back to `APP_KEY`, and changing them
    later hides every NIK from the search (fix with `php artisan hris:rehash-nik`) and invalidates
-   saved passkeys.
+   saved passkeys. In production, new passwords are also checked against the Have I Been Pwned
+   list, so the server needs outbound HTTPS.
 2. **Behind https.** The app trusts proxy headers (`HRIS_TRUSTED_PROXIES`, `*` by default, or
    `127.0.0.1` when only the local nginx reaches PHP). Without it, pages on an https site load
    their CSS and JS over http and the browser blocks them. Also set `SESSION_SECURE_COOKIE=true`.

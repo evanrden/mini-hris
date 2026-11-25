@@ -77,3 +77,6 @@ jobs:
       - name: Audit dependencies
         continue-on-error: true
         run: composer audit --no-dev
+
+      - name: Audit npm packages
+        run: npm audit --omit=dev
