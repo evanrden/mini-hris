@@ -4,6 +4,7 @@ use App\Enums\Role;
 use App\Models\Employee;
 use App\Models\PayrollItem;
 use App\Models\PayrollRun;
+use App\Models\Payslip;
 use App\Services\PayrollService;
 use Carbon\CarbonImmutable;
 use Flux\Flux;
@@ -13,6 +14,7 @@ use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
 use Livewire\Component;
+use Livewire\WithPagination;
 
 /**
  * Payroll (penggajian): one run per month. Calculate (as often as needed while it is a draft),
@@ -20,7 +22,12 @@ use Livewire\Component;
  * Rules: docs/research/16. HR and admin only (the route needs view-salary).
  */
 new #[Title('Payroll')] class extends Component {
+    use WithPagination;
+
     private const PICKER_LIMIT = 50;
+
+    /** Payslips a page: a month of 1,000 people was a 4 MB page before (review 7, data M3). */
+    private const PER_PAGE = 50;
 
     #[Url] public string $month = '';
     #[Url] public string $tab = 'payslips';   // payslips | items | history
@@ -50,7 +57,8 @@ new #[Title('Payroll')] class extends Component {
     {
         if (in_array($property, ['month', 'tab', 'search'], true)) {
             $this->normalise();
-            unset($this->run, $this->payslips, $this->items);
+            $this->resetPage();
+            unset($this->run, $this->payslips, $this->items, $this->warned, $this->countedUntil);
         }
     }
 
@@ -79,14 +87,31 @@ new #[Title('Payroll')] class extends Component {
     public function payslips()
     {
         if (! $this->run) {
-            return collect();
+            return Payslip::whereKey(0)->paginate(self::PER_PAGE);   // an empty page, so the table still has a paginator
         }
 
         return $this->run->payslips()
             ->when(trim($this->search) !== '', fn ($q) => $q->whereIn('employee_id', Employee::search(trim($this->search))->select('id')))
             ->orderBy('name')->orderBy('id')
-            ->get(['id', 'employee_id', 'employee_number', 'name', 'department', 'position', 'employment_status', 'tax_method', 'settlement_for',
+            ->paginate(self::PER_PAGE, ['id', 'employee_id', 'employee_number', 'name', 'department', 'position', 'employment_status', 'tax_method', 'settlement_for',
                 'ptkp_status', 'ter_rate_bp', 'earnings', 'employee_bpjs', 'employer_bpjs', 'pph21', 'final_tax', 'other_deductions', 'net_pay', 'notes']);
+    }
+
+    /** Payslips with a note to check, over the whole run (the list shows one page). */
+    #[Computed]
+    public function warned(): int
+    {
+        return $this->run ? $this->run->payslips()->toBase()->whereNotNull('notes')->pluck('notes')
+            ->filter(fn ($n) => ! empty(json_decode((string) $n, true)['warnings'] ?? []))->count() : 0;
+    }
+
+    /** The last day the attendance of a draft run was counted up to (the same on every payslip). */
+    #[Computed]
+    public function countedUntil(): ?string
+    {
+        $notes = $this->run?->isDraft() ? $this->run->payslips()->toBase()->value('notes') : null;
+
+        return json_decode((string) $notes, true)['days']['counted_until'] ?? null;
     }
 
     /** Totals over the whole run, whatever the search. */
@@ -167,7 +192,7 @@ new #[Title('Payroll')] class extends Component {
 
     private function refresh(): void
     {
-        unset($this->run, $this->payslips, $this->totals, $this->items, $this->exportChecks);
+        unset($this->run, $this->payslips, $this->totals, $this->items, $this->exportChecks, $this->warned, $this->countedUntil);
     }
 
     // ---- Run actions -------------------------------------------------------------------
@@ -334,7 +359,7 @@ new #[Title('Payroll')] class extends Component {
         $rp = fn (int $n) => ($n < 0 ? '−' : '').'Rp '.number_format(abs($n), 0, ',', '.');
         $run = $this->run;
         $statusColor = ['draft' => 'amber', 'locked' => 'blue', 'paid' => 'green'];
-        $warned = $this->payslips->filter(fn ($p) => ! empty($p->notes['warnings']))->count();
+        $warned = $this->warned;
     @endphp
 
     <div class="flex flex-wrap items-end justify-between gap-4">
@@ -424,7 +449,7 @@ new #[Title('Payroll')] class extends Component {
             </div>
         @endif
 
-        @php $until = $run?->isDraft() ? $this->payslips->first()?->notes['days']['counted_until'] ?? null : null; @endphp
+        @php $until = $this->countedUntil; @endphp
         @if ($run?->isDraft() && $this->totals['count'] && $until !== $this->monthStart()->endOfMonth()->toDateString())
             <flux:text class="text-sm text-amber-700 dark:text-amber-400">
                 Attendance is counted up to {{ $until ? \Carbon\CarbonImmutable::parse($until)->format('j M Y') : 'no day yet' }}: absent days after that aren't in yet. It can be locked from {{ $run->lockableFrom()->format('j M Y') }}.
@@ -470,7 +495,7 @@ new #[Title('Payroll')] class extends Component {
 
     @if ($tab === 'payslips')
         <div wire:loading.class="opacity-50" wire:target="search,calculate,lock">
-            <flux:table>
+            <flux:table :paginate="$this->payslips">
                 <flux:table.columns>
                     <flux:table.column>Employee</flux:table.column>
                     <flux:table.column align="end">Earnings</flux:table.column>

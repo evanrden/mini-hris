@@ -191,21 +191,40 @@ class PayrollCalculator
 
         $late = $this->overtime->late($start, array_keys($exits));
         $employees = Employee::with('department:id,name')->whereKey(array_keys($exits))->orderBy('name')->get();
+
+        // The yearly figures for every leaver at once: one query set per exit month (usually one),
+        // and one for the settlements already made for those exits, instead of per person.
+        $byMonth = [];
+        foreach ($exits as $id => $x) {
+            $byMonth[$x['month']->format('Y-m')][] = $id;
+        }
+        $previousAll = [];
+        foreach ($byMonth as $key => $ids) {
+            $previousAll += $this->previousPayslips($ids, CarbonImmutable::parse($key.'-01'), includeStart: true);
+        }
+        $earlierAll = [];   // "<employee id>|<exit month>" => the tax of the settlements already made
+        foreach (DB::table('payslips')->join('payroll_runs', 'payroll_runs.id', '=', 'payslips.payroll_run_id')
+            ->whereIn('payslips.employee_id', array_keys($exits))->whereNotNull('payslips.settlement_for')
+            ->where('payroll_runs.status', '!=', PayrollRun::DRAFT)
+            ->get(['payslips.employee_id', 'payslips.settlement_for', 'payslips.tax_gross', 'payslips.pph21']) as $row) {
+            $key = $row->employee_id.'|'.substr((string) $row->settlement_for, 0, 10);
+            $earlierAll[$key]['tax_gross'] = ($earlierAll[$key]['tax_gross'] ?? 0) + (int) $row->tax_gross;
+            $earlierAll[$key]['pph21'] = ($earlierAll[$key]['pph21'] ?? 0) + (int) $row->pph21;
+        }
+
         $out = [];
         foreach ($employees as $e) {
             $x = $exits[$e->id];
             if (! $x['full'] && empty($late[$e->id])) {
                 continue;
             }
-            $previous = $this->previousPayslips([$e->id], $x['month'], includeStart: true)[$e->id] ?? null;
+            $previous = $previousAll[$e->id] ?? null;
             // Earlier settlements for this exit are part of its yearly figures too.
-            $earlier = DB::table('payslips')->join('payroll_runs', 'payroll_runs.id', '=', 'payslips.payroll_run_id')
-                ->where('payslips.employee_id', $e->id)->whereDate('payslips.settlement_for', $x['month']->toDateString())
-                ->where('payroll_runs.status', '!=', PayrollRun::DRAFT)->get(['payslips.tax_gross', 'payslips.pph21']);
-            if ($earlier->isNotEmpty()) {
+            $earlier = $earlierAll[$e->id.'|'.$x['month']->toDateString()] ?? null;
+            if ($earlier) {
                 $previous ??= ['tax_gross' => 0, 'pph21' => 0, 'pension' => 0, 'months' => 0, 'status' => null, 'intern_months' => 0, 'overlap' => null];
-                $previous['tax_gross'] += (int) $earlier->sum('tax_gross');
-                $previous['pph21'] += (int) $earlier->sum('pph21');
+                $previous['tax_gross'] += $earlier['tax_gross'];
+                $previous['pph21'] += $earlier['pph21'];
             }
             $out[$e->id] = $this->settlement($e, $start, $x['month'], $workingDays, $previous, $late[$e->id] ?? [],
                 $runs[$x['month']->format('Y-m')], $x['full'], $x['ter']);

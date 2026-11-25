@@ -4,12 +4,15 @@ use App\Models\Employee;
 use App\Models\TaxOpeningBalance;
 use App\Services\TaxOpeningBalances;
 use Flux\Flux;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
 use Livewire\Component;
+use Livewire\WithPagination;
 
 /**
  * "Tax before Mini HRIS": pay and PPh 21 of the months this company paid before Mini HRIS ran
@@ -18,6 +21,11 @@ use Livewire\Component;
  * HR and admin only (the route needs view-salary); only manage-hr can change it.
  */
 new #[Title('Tax before Mini HRIS')] class extends Component {
+    use WithPagination;
+
+    /** People a page: a year of 1,000 employees was a 4 MB page before (review 7, data M3). */
+    private const PER_PAGE = 50;
+
     #[Url] public string $year = '';
 
     #[Locked] public ?int $editingEmployeeId = null;
@@ -37,7 +45,8 @@ new #[Title('Tax before Mini HRIS')] class extends Component {
     public function updatedYear(): void
     {
         $this->normalise();
-        unset($this->rows);
+        $this->resetPage();
+        unset($this->rows, $this->paged);
     }
 
     private function normalise(): void
@@ -50,6 +59,22 @@ new #[Title('Tax before Mini HRIS')] class extends Component {
     public function rows(): array
     {
         return app(TaxOpeningBalances::class)->forYear((int) $this->year);
+    }
+
+    /**
+     * One page of those rows. The whole list is built in one set of queries (the same few for
+     * everyone), but only a page of it is rendered.
+     *
+     * @return LengthAwarePaginator<int, array{employee: Employee, from: int, to: int, record: ?TaxOpeningBalance}>
+     */
+    #[Computed]
+    public function paged(): LengthAwarePaginator
+    {
+        $rows = $this->rows;
+        $page = max(1, (int) $this->getPage());
+
+        return new LengthAwarePaginator(array_slice($rows, ($page - 1) * self::PER_PAGE, self::PER_PAGE), count($rows), self::PER_PAGE, $page,
+            ['path' => Paginator::resolveCurrentPath(), 'pageName' => 'page']);
     }
 
     public function open(int $employeeId): void
@@ -102,7 +127,7 @@ new #[Title('Tax before Mini HRIS')] class extends Component {
         }
 
         Flux::modal('tax-before')->close();
-        unset($this->rows);
+        unset($this->rows, $this->paged);
         Flux::toast(variant: 'success', text: "Saved {$record->period()} for {$record->employee->name}. Calculate December (or the leaving month) again to use it.");
     }
 
@@ -120,7 +145,7 @@ new #[Title('Tax before Mini HRIS')] class extends Component {
 
             return;
         }
-        unset($this->rows);
+        unset($this->rows, $this->paged);
         Flux::toast(text: 'Removed.');
     }
 }; ?>
@@ -157,7 +182,7 @@ new #[Title('Tax before Mini HRIS')] class extends Component {
     @if (! $this->rows)
         <flux:text>Nothing to enter for {{ $year }}: Mini HRIS ran the payroll from the start of the year (or not yet at all).</flux:text>
     @else
-        <flux:table>
+        <flux:table :paginate="$this->paged">
             <flux:table.columns>
                 <flux:table.column>Employee</flux:table.column>
                 <flux:table.column>Months before Mini HRIS</flux:table.column>
@@ -169,7 +194,7 @@ new #[Title('Tax before Mini HRIS')] class extends Component {
                 @endif
             </flux:table.columns>
             <flux:table.rows>
-                @foreach ($this->rows as $row)
+                @foreach ($this->paged as $row)
                     @php $r = $row['record']; $e = $row['employee']; @endphp
                     <flux:table.row :key="'tb-'.$e->id">
                         <flux:table.cell class="max-w-56 whitespace-normal">

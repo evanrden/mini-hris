@@ -7,10 +7,13 @@ use App\Models\Employee;
 use App\Models\OvertimeRequest;
 use App\Models\PayrollItem;
 use App\Models\PayrollRun;
+use App\Models\Payslip;
+use App\Models\PayslipLine;
 use App\Models\TaxOpeningBalance;
 use App\Models\User;
 use App\Support\WorkTime;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use LogicException;
@@ -48,12 +51,7 @@ class PayrollService
                 throw ValidationException::withMessages(['run' => $e->getMessage()]);
             }
             $run->payslips()->delete();   // lines go with them (cascade)
-            foreach ($results as $employeeId => $result) {
-                $payslip = $run->payslips()->create(['employee_id' => $employeeId] + $result['payslip']);
-                foreach ($result['lines'] as $i => $line) {
-                    $payslip->lines()->create($line + ['position' => $i]);
-                }
-            }
+            $this->write($run, $results);
 
             $run->calculated_by = $by->id;
             $run->calculated_at = now();
@@ -62,6 +60,55 @@ class PayrollService
 
             return $run;
         });
+    }
+
+    /**
+     * Write the payslips and their lines in chunks, not one INSERT per row: at 1,000 employees
+     * that is about 30 statements instead of 13,000 (review 7, data M2). Rows are grouped by the
+     * columns they set, because a bulk insert needs every row of a statement to have the same
+     * ones (a settlement payslip has `settlement_for`, a normal one doesn't).
+     *
+     * @param  array<int, array{payslip: array<string, mixed>, lines: list<array<string, mixed>>}>  $results
+     */
+    private function write(PayrollRun $run, array $results): void
+    {
+        $now = now();
+        $rows = [];
+        foreach ($results as $employeeId => $result) {
+            $payslip = $run->payslips()->make(['employee_id' => $employeeId] + $result['payslip']);
+            $payslip->created_at = $payslip->updated_at = $now;
+            $rows[] = $payslip->getAttributes();   // casts applied (notes as JSON, the bank account encrypted)
+        }
+        self::insertRows(Payslip::query(), $rows, 200);
+
+        $ids = $run->payslips()->pluck('id', 'employee_id');
+        $lines = [];
+        foreach ($results as $employeeId => $result) {
+            foreach ($result['lines'] as $i => $line) {
+                $lines[] = (new PayslipLine($line + ['payslip_id' => $ids[$employeeId], 'position' => $i]))->getAttributes();
+            }
+        }
+        self::insertRows(PayslipLine::query(), $lines, 500);
+    }
+
+    /**
+     * @param  Builder<covariant \Illuminate\Database\Eloquent\Model>  $query
+     * @param  list<array<string, mixed>>  $rows
+     * @param  int<1, max>  $chunk
+     */
+    private static function insertRows(Builder $query, array $rows, int $chunk): void
+    {
+        $groups = [];
+        foreach ($rows as $row) {
+            $keys = array_keys($row);
+            sort($keys);
+            $groups[implode(',', $keys)][] = $row;
+        }
+        foreach ($groups as $group) {
+            foreach (array_chunk($group, $chunk) as $part) {
+                $query->clone()->insert($part);
+            }
+        }
     }
 
     /** Calculate one last time and freeze the payslips. Earlier months of the year go first. */
