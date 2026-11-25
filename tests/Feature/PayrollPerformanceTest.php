@@ -157,6 +157,11 @@ class PayrollPerformanceTest extends TestCase
 
         $second = Livewire::withQueryParams(['month' => '2026-11', 'page' => '2'])->test('pages::payroll.index');
         $this->assertSame(10, substr_count($second->html(), 'aria-label="Open the payslip of'));
+
+        // Paging inside the component (what the buttons do) must keep the month and the totals.
+        $first->call('gotoPage', 2);
+        $this->assertSame(10, substr_count($first->html(), 'aria-label="Open the payslip of'));
+        $first->assertSee('November 2026')->assertSee('60 payslips with notes to check');
     }
 
     public function test_the_tax_before_list_shows_one_page(): void
