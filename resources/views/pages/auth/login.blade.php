@@ -66,6 +66,7 @@
             <div class="rounded-lg border border-zinc-200 p-3 text-center text-sm text-zinc-600 dark:border-zinc-700 dark:text-zinc-400" data-test="demo-logins">
                 Demo: <span class="font-mono">admin@mini-hris.test</span> (HR) or
                 <span class="font-mono">viewer@mini-hris.test</span> (read-only), password <span class="font-mono">password</span>
+                <div class="mt-1 text-xs">Everyone shares these logins, so they can't be changed, and the data goes back to the demo company every night.</div>
             </div>
         @endif
     </div>

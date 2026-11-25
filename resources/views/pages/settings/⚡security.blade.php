@@ -80,6 +80,9 @@ new #[Title('Security settings')] class extends Component {
      */
     public function updatePassword(): void
     {
+        // A shared demo login: one visitor would lock out everyone else (review 7, security B2).
+        abort_if(auth()->user()->isDemoLogin(), 403, __('This is a shared demo login: its password can\'t be changed.'));
+
         try {
             $validated = $this->validate([
                 'current_password' => $this->currentPasswordRules(),
@@ -137,6 +140,8 @@ new #[Title('Security settings')] class extends Component {
      */
     public function deletePasskey(DeletePasskey $deletePasskey): void
     {
+        abort_if(auth()->user()->isDemoLogin(), 403, __('This is a shared demo login: its passkeys can\'t be changed.'));
+
         if (! $this->deletingPasskeyId) {
             return;
         }
@@ -175,6 +180,8 @@ new #[Title('Security settings')] class extends Component {
      */
     public function disable(DisableTwoFactorAuthentication $disableTwoFactorAuthentication): void
     {
+        abort_if(auth()->user()->isDemoLogin(), 403, __('This is a shared demo login: two-factor can\'t be changed.'));
+
         $disableTwoFactorAuthentication(auth()->user());
 
         $this->twoFactorEnabled = false;
@@ -186,6 +193,12 @@ new #[Title('Security settings')] class extends Component {
     @include('partials.settings-heading')
 
     <flux:heading level="2" class="sr-only">{{ __('Security settings') }}</flux:heading>
+
+    @if (auth()->user()->isDemoLogin())
+        <div class="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200">
+            This is the shared demo login, so its password, two-factor and passkeys can't be changed: one visitor would lock everyone else out.
+        </div>
+    @endif
 
     <x-pages::settings.layout :heading="__('Update password')" :subheading="__('Ensure your account is using a long, random password to stay secure')">
         <form method="POST" wire:submit="updatePassword" class="mt-6 space-y-6">

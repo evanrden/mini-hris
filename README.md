@@ -154,7 +154,7 @@ A few decisions worth knowing about:
   (`LeaveCalendar`), so the attendance page, the dashboard and the recap agree; overtime pay is
   calculated from the attendance when it's needed, so a late import of the scans is included.
 
-Checks: 508 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
+Checks: 523 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
 Actions runs every test on both SQLite and PostgreSQL. The legal rules each have tests with
 worked examples, and the tests were checked by planting bugs to make sure they fail.
 
@@ -223,6 +223,44 @@ Each September the government publishes next year's holidays. Add them to
 Run the checks with `composer ci:check` (or `php artisan test`). `composer test:pgsql` runs the
 tests on PostgreSQL.
 
+## Putting it online
+
+The app runs on any PHP 8.4+ host with PostgreSQL: a small VPS with nginx and PHP-FPM, or a
+platform like Railway or Fly. The checklist below is what the code expects; `.env.example` has
+the same values ready to copy.
+
+1. **The basics.** `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` with `https`,
+   `LOG_LEVEL=warning`. `php artisan key:generate` once; keep that `APP_KEY` safe, because NIKs,
+   NPWPs and bank accounts are encrypted with it. Set `HRIS_BLIND_INDEX_KEY` and
+   `PASSKEYS_USER_HANDLE_SECRET` once as well: both fall back to `APP_KEY`, and changing them
+   later hides every NIK from the search (fix with `php artisan hris:rehash-nik`) and invalidates
+   saved passkeys.
+2. **Behind https.** The app trusts proxy headers (`HRIS_TRUSTED_PROXIES`, `*` by default, or
+   `127.0.0.1` when only the local nginx reaches PHP). Without it, pages on an https site load
+   their CSS and JS over http and the browser blocks them. Also set `SESSION_SECURE_COOKIE=true`.
+   Every response carries `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy` and
+   `Permissions-Policy`, plus HSTS once the request really is https.
+3. **Database and cache.** PostgreSQL 16+, then `php artisan migrate --force`. Sessions, cache and
+   the queue use the database, so no Redis is needed.
+4. **Files.** Leave letters are uploaded files: with `FILESYSTEM_DISK=local` they live in
+   `storage/app/private` and disappear on a container redeploy, so use S3, R2 or Spaces
+   (`FILESYSTEM_DISK=s3`) on a platform. `storage/` and `bootstrap/cache/` must be writable;
+   PHP's `upload_max_filesize` and nginx's `client_max_body_size` need to be at least 5 MB.
+5. **Mail.** `MAIL_MAILER=log` means nobody ever receives a password-reset link. Point it at a
+   real SMTP service, or create logins with `php artisan hris:user` instead.
+6. **The nightly job.** `php artisan hris:grant-leave` gives out annual leave on each work
+   anniversary. One cron line runs it (and the demo reset) at the right time:
+   `* * * * * cd /path && php artisan schedule:run >> /dev/null 2>&1`.
+7. **Build and cache.** `npm ci && npm run build`, then `php artisan config:cache route:cache
+   view:cache` (or `optimize`). PHP needs `pdo_pgsql`, `zip` and `xmlwriter` (the Excel and
+   Coretax files); check with `php -m` on the server, because some platform builders leave them out.
+8. **A public demo.** Set `HRIS_DEMO=true` only with the fake demo data: it shows the shared
+   logins on the login page, blocks changing their password, name, two-factor and passkeys, and
+   lets `php artisan hris:demo-reset` put the data back every night. Never on a real company's
+   install.
+9. **Before and after each deploy.** `composer ci:check` (tests, PHPStan, Pint) and
+   `composer audit` for known problems in the packages.
+
 ## What's next
 
 - The yearly Coretax slips (BPA1, and BP21 for interns and leave payouts)
@@ -232,6 +270,7 @@ tests on PostgreSQL.
 - Time zones per site (WIB, WITA, WIT) for estates outside Jakarta
 - Indonesian language
 - Employee logins (ESS), so employees request leave and agree to overtime themselves
+- A Content-Security-Policy header (Livewire and Alpine need the CSP build first)
 
 ## License
 

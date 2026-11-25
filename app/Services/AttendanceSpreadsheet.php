@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\TooManyRows;
 use App\Models\Attendance;
 use App\Models\AttendancePunch;
 use App\Models\Employee;
@@ -30,6 +31,9 @@ use RuntimeException;
  *
  * @phpstan-type ImportRow array{row:int, employee_id:int, employee_number:string, date:string, clock_in:string, clock_out:?string,
  *     replaces:bool, scan_count?:int, punches?: list<array{at:string, state:?int}>}
+ * @phpstan-type AnalyzeResult array{rows: list<ImportRow>,
+ *     new:int, replace:int, errors:list<array{row:int, message:string}>, from:?string, to:?string, hash:?string,
+ *     layout:string, scans:int, known_scans:int, unused_scans:int, duplicate_scans:int, stored_scans:int}
  */
 class AttendanceSpreadsheet
 {
@@ -51,6 +55,12 @@ class AttendanceSpreadsheet
      * exports need a background job (planned with the queue in a later step).
      */
     public const MAX_EXPORT_DAYS = 31;
+
+    /**
+     * Problems shown for one uploaded file. The list sits in the Livewire snapshot, so a file with
+     * thousands of bad rows would be sent back and forth on every keystroke (review 7, security H2).
+     */
+    public const MAX_ERRORS = 200;
 
     /**
      * Write attendance between two dates to an .xlsx file and return its path.
@@ -208,9 +218,7 @@ class AttendanceSpreadsheet
     /**
      * Check a file without saving anything.
      *
-     * @return array{rows: list<ImportRow>,
-     *               new:int, replace:int, errors:list<array{row:int, message:string}>, from:?string, to:?string, hash:?string,
-     *               layout:string, scans:int, known_scans:int, unused_scans:int, duplicate_scans:int, stored_scans:int}
+     * @return AnalyzeResult
      */
     public function analyze(string $path): array
     {
@@ -220,6 +228,10 @@ class AttendanceSpreadsheet
         try {
             $result['hash'] = hash_file('sha256', $path) ?: null;
             $rows = $this->reader->readRows($path);
+        } catch (TooManyRows $e) {
+            $result['errors'][] = ['row' => 1, 'message' => $e->getMessage()];
+
+            return $result;
         } catch (OpenSpoutException|RuntimeException|\ValueError) {
             $result['errors'][] = ['row' => 1, 'message' => 'The file could not be read. Open it in Excel and save it again as .xlsx or .csv.'];
 
@@ -270,6 +282,26 @@ class AttendanceSpreadsheet
             $dates = array_column($result['rows'], 'date');
             $result['from'] = min($dates);
             $result['to'] = max($dates);
+        }
+
+        return self::cap($result);
+    }
+
+    /**
+     * Keep only the first MAX_ERRORS messages, with a line saying how many more there are: the
+     * whole list travels in the Livewire snapshot on every keystroke (review 7, security H2).
+     *
+     * @param  AnalyzeResult  $result
+     * @return AnalyzeResult
+     */
+    private static function cap(array $result): array
+    {
+        $errors = $result['errors'];
+        if (count($errors) > self::MAX_ERRORS) {
+            $rest = count($errors) - self::MAX_ERRORS;
+            $result['errors'] = array_slice($errors, 0, self::MAX_ERRORS);
+            $result['errors'][] = ['row' => 0, 'message' => "and {$rest} more ".($rest === 1 ? 'problem' : 'problems')
+                .': fix these first, then upload the file again.'];
         }
 
         return $result;

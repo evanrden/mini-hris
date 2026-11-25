@@ -36,6 +36,10 @@ new class extends Component {
     #[On('start-two-factor-setup')]
     public function startTwoFactorSetup(): void
     {
+        // A shared demo login: two-factor would lock everyone out but the one who set it up
+        // (review 7, security B2).
+        abort_if(auth()->user()->isDemoLogin(), 403, __('This is a shared demo login: two-factor can\'t be turned on.'));
+
         if (auth()->user()->hasEnabledTwoFactorAuthentication()) {
             $this->dispatch('two-factor-enabled');
 

@@ -36,6 +36,9 @@ new #[Title('Profile settings')] class extends Component {
     {
         $user = Auth::user();
 
+        // A shared demo login: renaming it defaces the sidebar for every visitor (review 7, B2).
+        abort_if($user->isDemoLogin(), 403, __('This is a shared demo login: its name can\'t be changed.'));
+
         // Only the name. Changing the email here used to mark the account unverified, and as the
         // app sends no email, that locked the person out.
         $validated = $this->validate(['name' => $this->nameRules()]);

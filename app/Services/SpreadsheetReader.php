@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\TooManyRows;
 use Carbon\CarbonImmutable;
 use DateInterval;
 use DateTimeInterface;
@@ -19,6 +20,14 @@ use Throwable;
  */
 class SpreadsheetReader
 {
+    /**
+     * Rows read from one file. An .xlsx compresses 10-100x, so a 5 MB upload can hold millions of
+     * cells: without a cap one visitor can make PHP hit memory_limit and tie up a worker
+     * (review 7, security H2). A month of 1,000 people is about 31,000 rows of scans, so the cap
+     * sits above that; a longer period is split by month anyway.
+     */
+    public const MAX_ROWS = 50_000;
+
     /**
      * Read the first sheet. The format is decided by the file's content, not its name:
      * an .xlsx file is a ZIP archive and always starts with "PK".
@@ -83,6 +92,10 @@ class SpreadsheetReader
 
             foreach ($reader->getSheetIterator() as $sheet) {
                 foreach ($sheet->getRowIterator() as $row) {
+                    if ($i > self::MAX_ROWS) {
+                        throw new TooManyRows('The file has more than '.number_format(self::MAX_ROWS, 0, ',', '.')
+                            .' rows. Split it, for example one month at a time.');
+                    }
                     $rows[$i++] = $row->toArray();
                 }
                 break;   // first sheet only

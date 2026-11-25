@@ -76,4 +76,14 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
             ? Str::substr($initials, 0, 1).Str::substr($initials, -1)
             : $initials;
     }
+
+    /**
+     * A shared login of a public demo: everyone uses it, so nobody may change its password, name,
+     * two-factor or passkeys (review 7, security B2). Only true while HRIS_DEMO is on, so a real
+     * company that happens to use these addresses is not locked out of its own account.
+     */
+    public function isDemoLogin(): bool
+    {
+        return (bool) config('hris.demo') && in_array($this->email, (array) config('hris.demo_logins'), true);
+    }
 }

@@ -38,6 +38,19 @@ return [
     'demo' => (bool) env('HRIS_DEMO', false),
 
     /*
+    | The shared logins of a public demo. In demo mode nobody can change their password, name,
+    | two-factor or passkeys: one visitor would lock everyone else out (review 7, security B2).
+    */
+    'demo_logins' => ['admin@mini-hris.test', 'viewer@mini-hris.test'],
+
+    /*
+    | Which proxies may say the request was https and who the visitor is. "*" fits a platform
+    | (Railway, Fly) where the proxy address changes; on a VPS where only the local nginx can
+    | reach PHP-FPM, "127.0.0.1" is tighter. Comma-separated for several (review 7, security B1).
+    */
+    'trusted_proxies' => env('HRIS_TRUSTED_PROXIES', '*'),
+
+    /*
     | Cuti bersama (joint leave days from the SKB 3 Menteri) as a day off for everyone. Private
     | companies decide this themselves; set false if you work through them. Since 28 Oct 2026
     | cuti bersama no longer reduces annual leave (UU 27/2026 Pasal 118(6)).
