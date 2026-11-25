@@ -70,12 +70,9 @@ jobs:
       - name: Run CI Checks
         run: composer ci:check
 
-      # Known problems in the installed packages (review 7, security H1). Not blocking yet:
-      # web-auth/webauthn-lib 5.3.12 (pulled in by Fortify's passkeys) has open advisories and
-      # needs `composer update web-auth/webauthn-lib --with-dependencies`. Drop
-      # continue-on-error once that is done, so a new advisory fails the build.
+      # Known problems in the installed packages: a new advisory fails the build (review 7,
+      # security H1).
       - name: Audit dependencies
-        continue-on-error: true
         run: composer audit --no-dev
 
       - name: Audit npm packages
