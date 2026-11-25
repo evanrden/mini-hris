@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\User;
+use Faker\Generator;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
@@ -32,7 +33,10 @@ class DatabaseSeeder extends Seeder
 
         // The same demo company on every fresh seed, so the README's screenshots and numbers match
         // what someone gets after setting it up (dates still follow today).
+        // Both generators: fake() resolves a locale-specific singleton (id_ID here), while model
+        // factories use the plain Faker\Generator binding, so seeding one leaves the other random.
         fake()->seed(2026);
+        app(Generator::class)->seed(2026);
 
         // Demo logins. The factory sets the password to "password".
         User::factory()->admin()->create([

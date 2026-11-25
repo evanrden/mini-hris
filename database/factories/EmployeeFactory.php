@@ -17,20 +17,25 @@ class EmployeeFactory extends Factory
     {
         $status = $this->faker->randomElement(['permanent', 'permanent', 'permanent', 'contract', 'contract', 'intern']);
 
-        // now() follows travelTo() in tests; faker's '-8 years' would use the real clock.
+        // Whole days from today(), not faker's dateTimeBetween(..., now()): a range that ends at the
+        // current time puts the same random number on a different day as the clock moves, so two
+        // seeds an hour apart gave different join dates (review 7, data L2). today() follows
+        // travelTo() in tests; faker's '-8 years' would use the real clock.
         // Contracts and internships are recent, so they still run today (PKWT: 2 years, intern: 6 months).
-        $join = CarbonImmutable::parse($this->faker->dateTimeBetween(match ($status) {
-            'intern' => now()->subMonths(5),
-            'contract' => now()->subMonths(22),
-            default => now()->subYears(8),
-        }, now()->subMonth()));
+        $join = today()->subDays($this->faker->numberBetween(30, match ($status) {
+            'intern' => 150,            // up to 5 months
+            'contract' => 660,          // up to 22 months
+            default => 8 * 365,
+        }))->toImmutable();
 
         $gender = $this->faker->randomElement(['M', 'F']);
         $name = $this->faker->name($gender === 'M' ? 'male' : 'female');
         $province = $this->faker->randomElement(['31', '32', '33', '35', '36', '12', '51', '64', '73']);
 
         return [
-            'employee_number' => sprintf('EMP-%04d', $this->faker->unique()->numberBetween(1, 9999)),
+            // A counter, not faker's unique()->numberBetween(1, 9999): that gave up with "maximum
+            // retries of 10000 reached" well before 1,000 rows (review 7, data L4).
+            'employee_number' => sprintf('EMP-%04d', self::$nextNumber = self::$nextNumber % 9999 + 1),
             'name' => $name,
             'email' => self::emailFor($name),
             'phone' => '08'.$this->faker->numerify('##########'),
@@ -50,9 +55,9 @@ class EmployeeFactory extends Factory
             'end_date' => null,
             'gender' => $gender,
             // Interns are students or fresh graduates; staff are 21-55.
-            'birth_date' => fn (array $a) => CarbonImmutable::parse($a['employment_status'] === 'intern'
-                ? $this->faker->dateTimeBetween(now()->subYears(24), now()->subYears(19))
-                : $this->faker->dateTimeBetween(now()->subYears(55), now()->subYears(21)))->toDateString(),
+            'birth_date' => fn (array $a) => ($a['employment_status'] === 'intern'
+                ? today()->subYears(19)->subDays($this->faker->numberBetween(0, 5 * 365))
+                : today()->subYears(21)->subDays($this->faker->numberBetween(0, 34 * 365)))->toDateString(),
             'nik' => fn (array $a) => $a['birth_date'] && $a['gender']
                 ? self::fakeNik(CarbonImmutable::parse($a['birth_date']), $a['gender'], $province) : null,
             // Since 2024 the NIK doubles as the NPWP for most people; some still have the old number.
@@ -76,6 +81,9 @@ class EmployeeFactory extends Factory
     /** @var array<string, true> addresses handed out in this process */
     private static array $emails = [];
 
+    /** Employee numbers are handed out in order, so 1,000 of them never clash. */
+    private static int $nextNumber = 0;
+
     /** "Sari Jasmin Mandasari M.Farm" -> sari.mandasari@mini-hris.test (titles left out), numbered when taken. */
     public static function emailFor(string $name): string
     {
@@ -94,9 +102,10 @@ class EmployeeFactory extends Factory
     /** A NIK whose birth-date part matches (women: day + 40), like a real KTP. Fake data only. */
     public static function fakeNik(CarbonImmutable $birth, string $gender, string $province = '31'): string
     {
-        return $province.sprintf('%04d', random_int(101, 9999))
+        // fake(), not random_int: the demo seed sets fake()->seed(), so the numbers repeat.
+        return $province.sprintf('%04d', fake()->numberBetween(101, 9999))
             .sprintf('%02d', (int) $birth->format('j') + ($gender === 'F' ? 40 : 0)).$birth->format('my')
-            .sprintf('%04d', random_int(1, 9999));
+            .sprintf('%04d', fake()->numberBetween(1, 9999));
     }
 
     /** Payroll data not filled in yet (an employee entered before Batch C). */

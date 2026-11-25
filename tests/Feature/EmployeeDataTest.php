@@ -9,6 +9,7 @@ use App\Support\EmploymentRules;
 use App\Support\IndonesianId;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
+use Faker\Generator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
@@ -271,5 +272,27 @@ class EmployeeDataTest extends TestCase
 
         $this->actingAs(User::factory()->viewer()->create());
         Livewire::test('pages::dashboard')->assertDontSee('Needs attention')->assertDontSee('Probation ending')->assertDontSee('Missing payroll data');
+    }
+
+    /**
+     * The demo must look the same on every seed, so the README screenshots keep matching
+     * (review 7, data L2): both fakers are seeded, and the dates are whole days from today().
+     * The NIK is left out: it is encrypted, so the stored value differs every time.
+     */
+    public function test_the_factory_dates_do_not_depend_on_the_time_of_day(): void
+    {
+        $batch = function (string $at) {
+            $this->travelTo($at);
+            fake()->seed(2026);
+            app(Generator::class)->seed(2026);
+
+            return collect(range(1, 25))->map(fn () => collect(Employee::factory()->make(['department_id' => 1])->getAttributes())
+                ->only(['name', 'employment_status', 'join_date', 'birth_date', 'probation_end_date', 'contract_end_date', 'base_salary'])
+                ->all())->all();
+        };
+
+        $first = $batch('2026-11-10 00:30');
+        $this->assertSame($first, $batch('2026-11-10 23:45'));
+        $this->assertNotSame($first[0]['join_date'], $first[1]['join_date']);   // the data is still varied
     }
 }
