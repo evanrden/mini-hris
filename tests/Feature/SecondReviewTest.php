@@ -129,13 +129,17 @@ class SecondReviewTest extends TestCase
         $this->employee('EMP-0001');
         $this->employee('EMP-0002');
 
+        // storage/app/tmp is the real folder, shared with whoever is using the app, so only the
+        // files this test makes may be counted (review 8, L4).
+        $before = glob(storage_path('app/tmp/*.csv'));
+
         $tab = $this->sheet()->import($this->file("Employee number\tDate\tClock in\tClock out\nEMP-0001\t2026-11-09\t07:45\t17:00\n", 'txt'));
         $utf16 = $this->sheet()->import($this->file("\xFF\xFE".mb_convert_encoding("Employee number\tDate\tClock in\r\nEMP-0002\t09/11/2026\t07.58\r\n", 'UTF-16LE', 'UTF-8'), 'txt'));
 
         $this->assertSame(1, $tab['created']);
         $this->assertSame(1, $utf16['created']);
         $this->assertSame('07:58', Attendance::where('employee_id', Employee::where('employee_number', 'EMP-0002')->value('id'))->first()->clock_in->format('H:i'));
-        $this->assertSame([], glob(storage_path('app/tmp/*.csv')), 'the converted copy is removed');
+        $this->assertSame($before, glob(storage_path('app/tmp/*.csv')), 'the converted copy is removed');
     }
 
     public function test_photos_are_still_rejected(): void

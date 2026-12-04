@@ -109,7 +109,9 @@ new #[Title('Payroll')] class extends Component {
     #[Computed]
     public function countedUntil(): ?string
     {
-        $notes = $this->run?->isDraft() ? $this->run->payslips()->toBase()->value('notes') : null;
+        $notes = $this->run?->isDraft()
+            ? $this->run->payslips()->toBase()->whereNull('settlement_for')->orderBy('id')->value('notes')
+            : null;
 
         return json_decode((string) $notes, true)['days']['counted_until'] ?? null;
     }
@@ -193,6 +195,10 @@ new #[Title('Payroll')] class extends Component {
     private function refresh(): void
     {
         unset($this->run, $this->payslips, $this->totals, $this->items, $this->exportChecks, $this->warned, $this->countedUntil);
+
+        // A recalculation can make the run shorter (a leaver no longer gets a payslip). Without
+        // this, page 3 of the old list stays selected and the table looks empty (review 8, M1).
+        $this->resetPage();
     }
 
     // ---- Run actions -------------------------------------------------------------------
@@ -459,7 +465,8 @@ new #[Title('Payroll')] class extends Component {
         @if ($run && $this->totals['count'])
             <div class="grid grid-cols-2 gap-3 border-t border-zinc-100 pt-3 sm:grid-cols-3 lg:grid-cols-6 dark:border-zinc-700">
                 @foreach ([
-                    ['Payslips', (string) $this->totals['count']],
+                    // With a search typed the table shows a few rows, so say which number this is.
+                    [$this->search === '' ? 'Payslips' : 'Payslips (all, not only the search)', (string) $this->totals['count']],
                     ['Earnings', $rp($this->totals['earnings'])],
                     ['Employee BPJS', $rp($this->totals['employee_bpjs'])],
                     ['PPh 21 (after refunds)', $rp($this->totals['pph21'])],
@@ -501,7 +508,7 @@ new #[Title('Payroll')] class extends Component {
                     <flux:table.column align="end">Earnings</flux:table.column>
                     <flux:table.column align="end" class="hidden md:table-cell">BPJS</flux:table.column>
                     <flux:table.column align="end">PPh 21</flux:table.column>
-                    <flux:table.column align="end" class="hidden lg:table-cell">Other deductions</flux:table.column>
+                    <flux:table.column align="end" class="hidden lg:table-cell" title="Absent days, unpaid leave, loan repayments and final tax">Other cuts</flux:table.column>
                     <flux:table.column align="end">Net pay</flux:table.column>
                     <flux:table.column><span class="sr-only">Open</span></flux:table.column>
                 </flux:table.columns>
@@ -525,7 +532,13 @@ new #[Title('Payroll')] class extends Component {
                                 <div @class(['text-green-700 dark:text-green-400' => $p->pph21 < 0])>{{ $rp($p->pph21) }}</div>
                                 <div class="text-xs text-zinc-500">{{ match ($p->tax_method) { 'ter' => 'TER '.rtrim(rtrim(number_format($p->ter_rate_bp / 100, 2, '.', ''), '0'), '.').'%', 'annual' => 'Yearly', default => 'Intern' } }}</div>
                             </flux:table.cell>
-                            <flux:table.cell align="end" class="hidden whitespace-nowrap tabular-nums lg:table-cell">{{ $p->other_deductions + $p->final_tax ? $rp($p->other_deductions + $p->final_tax) : '–' }}</flux:table.cell>
+                            @php
+                                // Everything else taken off the pay, absent days and unpaid leave
+                                // included: those live only in the payslip lines, so the columns
+                                // could not explain the net pay without them (review 8, data M1).
+                                $cuts = $p->earnings - $p->employee_bpjs - $p->pph21 - $p->net_pay;
+                            @endphp
+                            <flux:table.cell align="end" class="hidden whitespace-nowrap tabular-nums lg:table-cell">{{ $cuts ? $rp($cuts) : '–' }}</flux:table.cell>
                             <flux:table.cell align="end" class="whitespace-nowrap font-medium tabular-nums">{{ $rp($p->net_pay) }}</flux:table.cell>
                             <flux:table.cell align="end">
                                 <flux:button size="sm" variant="ghost" icon="document-text" :href="route('payroll.payslip', $p->id)" wire:navigate aria-label="Open the payslip of {{ $p->name }}">Payslip</flux:button>

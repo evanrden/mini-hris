@@ -154,7 +154,7 @@ A few decisions worth knowing about:
   (`LeaveCalendar`), so the attendance page, the dashboard and the recap agree; overtime pay is
   calculated from the attendance when it's needed, so a late import of the scans is included.
 
-Checks: 524 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
+Checks: 532 PHPUnit tests, PHPStan and Laravel Pint, all run by `composer ci:check`. GitHub
 Actions runs every test on both SQLite and PostgreSQL, and `composer audit` reports known
 problems in the packages. The legal rules each have tests with worked examples, and the tests
 were checked by planting bugs to make sure they fail.
@@ -290,9 +290,11 @@ The checklist below is what the code expects; `.env.example` has the same values
    later hides every NIK from the search (fix with `php artisan hris:rehash-nik`) and invalidates
    saved passkeys. In production, new passwords are also checked against the Have I Been Pwned
    list, so the server needs outbound HTTPS.
-2. **Behind https.** The app trusts proxy headers (`HRIS_TRUSTED_PROXIES`, `*` by default, or
-   `127.0.0.1` when only the local nginx reaches PHP). Without it, pages on an https site load
-   their CSS and JS over http and the browser blocks them. Also set `SESSION_SECURE_COOKIE=true`.
+2. **Behind https.** Set `HRIS_TRUSTED_PROXIES` to the proxy in front of the app: `127.0.0.1`
+   when only the local nginx reaches PHP, or `*` on a platform whose edge is the only way in
+   (Render, Fly, Spaces). It is **empty by default**, because trusting every proxy lets a visitor
+   choose their own IP and claim their request was https. Without it set, pages on an https site
+   load their CSS and JS over http and the browser blocks them. Also set `SESSION_SECURE_COOKIE=true`.
    Every response carries `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy` and
    `Permissions-Policy`, plus HSTS once the request really is https.
 3. **Database and cache.** PostgreSQL 16+, then `php artisan migrate --force`. Sessions, cache and

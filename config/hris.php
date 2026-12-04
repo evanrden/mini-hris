@@ -1,5 +1,7 @@
 <?php
 
+use App\Services\SpreadsheetReader;
+
 return [
 
     /*
@@ -48,7 +50,14 @@ return [
     | (Railway, Fly) where the proxy address changes; on a VPS where only the local nginx can
     | reach PHP-FPM, "127.0.0.1" is tighter. Comma-separated for several (review 7, security B1).
     */
-    'trusted_proxies' => env('HRIS_TRUSTED_PROXIES', '*'),
+    'trusted_proxies' => env('HRIS_TRUSTED_PROXIES', ''),
+
+    /*
+    | How many rows one uploaded attendance file may hold. They are all kept in memory while the
+    | preview is built, so a 512 MB container wants a smaller number than a real server
+    | (review 8, M4). A month of 1,000 people is about 31,000 scan rows.
+    */
+    'import_max_rows' => (int) env('HRIS_IMPORT_MAX_ROWS', SpreadsheetReader::MAX_ROWS),
 
     /*
     | Cuti bersama (joint leave days from the SKB 3 Menteri) as a day off for everyone. Private

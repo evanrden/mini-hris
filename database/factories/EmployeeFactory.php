@@ -35,7 +35,7 @@ class EmployeeFactory extends Factory
         return [
             // A counter, not faker's unique()->numberBetween(1, 9999): that gave up with "maximum
             // retries of 10000 reached" well before 1,000 rows (review 7, data L4).
-            'employee_number' => sprintf('EMP-%04d', self::nextNumber()),
+            'employee_number' => sprintf('EMP-%04d', $this->nextNumber()),
             'name' => $name,
             'email' => self::emailFor($name),
             'phone' => '08'.$this->faker->numerify('##########'),
@@ -82,17 +82,29 @@ class EmployeeFactory extends Factory
     private static array $emails = [];
 
     /** Employee numbers are handed out in order, so 1,000 of them never clash. */
-    private static ?int $nextNumber = null;
+    private ?int $nextNumber = null;
 
     /**
      * The next free number. It starts after whatever is already in the database (the demo seeder
      * hands out EMP-0001 and up itself), so adding people to a seeded database works too.
+     *
+     * The highest number is read as a number: as text, 'EMP-0999' sorts above 'EMP-10000'
+     * (review 8, L2). Past 9,999 the numbers simply get longer instead of starting again at 1,
+     * which would collide with the people already there.
      */
-    private static function nextNumber(): int
+    private function nextNumber(): int
     {
-        self::$nextNumber ??= (int) substr((string) Employee::max('employee_number'), 4);
+        // Read in PHP, not with a cast in SQL: a test number like EMP-0099A is not an integer,
+        // and PostgreSQL stops with "invalid input syntax" where SQLite shrugs.
+        $this->nextNumber ??= Employee::query()
+            ->where('employee_number', 'like', 'EMP-%')
+            ->pluck('employee_number')
+            ->map(fn (string $number) => substr($number, 4))
+            ->filter(fn (string $digits) => ctype_digit($digits))
+            ->map(fn (string $digits) => (int) $digits)
+            ->max() ?? 0;
 
-        return self::$nextNumber = self::$nextNumber % 9999 + 1;
+        return ++$this->nextNumber;
     }
 
     /** "Sari Jasmin Mandasari M.Farm" -> sari.mandasari@mini-hris.test (titles left out), numbered when taken. */

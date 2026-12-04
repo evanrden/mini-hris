@@ -22,6 +22,14 @@ class AttendanceSeeder extends Seeder
      */
     public function run(): void
     {
+        // Run on its own with db:seed --class, this used to add a second set of days on top of
+        // the seeded ones (review 8, data L1).
+        if (Attendance::query()->exists()) {
+            $this->command?->warn('AttendanceSeeder: attendance already exists, nothing seeded.');
+
+            return;
+        }
+
         DB::transaction(fn () => $this->seedDays());
     }
 

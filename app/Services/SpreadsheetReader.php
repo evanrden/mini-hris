@@ -25,8 +25,16 @@ class SpreadsheetReader
      * cells: without a cap one visitor can make PHP hit memory_limit and tie up a worker
      * (review 7, security H2). A month of 1,000 people is about 31,000 rows of scans, so the cap
      * sits above that; a longer period is split by month anyway.
+     *
+     * Every row is kept in memory while the preview is built, so a small container needs a
+     * smaller number: HRIS_IMPORT_MAX_ROWS sets it (review 8, M4).
      */
     public const MAX_ROWS = 50_000;
+
+    public static function maxRows(): int
+    {
+        return max(1, (int) config('hris.import_max_rows', self::MAX_ROWS));
+    }
 
     /**
      * Read the first sheet. The format is decided by the file's content, not its name:
@@ -92,8 +100,8 @@ class SpreadsheetReader
 
             foreach ($reader->getSheetIterator() as $sheet) {
                 foreach ($sheet->getRowIterator() as $row) {
-                    if ($i > self::MAX_ROWS) {
-                        throw new TooManyRows('The file has more than '.number_format(self::MAX_ROWS, 0, ',', '.')
+                    if ($i > self::maxRows()) {
+                        throw new TooManyRows('The file has more than '.number_format(self::maxRows(), 0, ',', '.')
                             .' rows. Split it, for example one month at a time.');
                     }
                     $rows[$i++] = $row->toArray();

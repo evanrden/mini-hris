@@ -32,6 +32,14 @@ class LeaveSeeder extends Seeder
 
     public function run(LeaveBalances $balances, LeaveService $service): void
     {
+        // A second run filed the same requests again, one of them on a day that already had
+        // attendance (review 8, data L1).
+        if (LeaveRequest::query()->exists()) {
+            $this->command?->warn('LeaveSeeder: leave requests already exist, nothing seeded.');
+
+            return;
+        }
+
         $this->hr = User::where('email', 'admin@mini-hris.test')->firstOr(fn () => User::factory()->admin()->create());
         $this->today = today()->toImmutable();
 

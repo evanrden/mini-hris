@@ -3,6 +3,7 @@
 use App\Http\Middleware\DemoLoginIsReadOnly;
 use App\Http\Middleware\ScrubInvalidUtf8;
 use App\Http\Middleware\SecurityHeaders;
+use App\Http\Middleware\ThrottleLivewireUpdates;
 use App\Http\Middleware\TrustProxies;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -22,7 +23,12 @@ return Application::configure(basePath: dirname(__DIR__))
         // loaded). The framework's copy resets the trusted proxies, so it has to be replaced,
         // not prepended (review 7, security B1).
         $middleware->replace(FrameworkTrustProxies::class, TrustProxies::class);
-        $middleware->web(append: [ScrubInvalidUtf8::class, SecurityHeaders::class, DemoLoginIsReadOnly::class]);
+        $middleware->web(append: [
+            ScrubInvalidUtf8::class,
+            SecurityHeaders::class,
+            DemoLoginIsReadOnly::class,
+            ThrottleLivewireUpdates::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

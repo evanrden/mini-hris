@@ -21,6 +21,14 @@ class EmployeeSeeder extends Seeder
      */
     public function run(): void
     {
+        // db:seed --class=EmployeeSeeder walks around DatabaseSeeder's guard, and these numbers
+        // are fixed, so a second run died on the unique index (review 8, data L1).
+        if (Employee::query()->exists()) {
+            $this->command?->warn('EmployeeSeeder: employees already exist, nothing seeded.');
+
+            return;
+        }
+
         $departments = Department::all();
 
         for ($i = 1; $i <= 40; $i++) {

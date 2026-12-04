@@ -231,17 +231,17 @@ class AttendanceSpreadsheet
         } catch (TooManyRows $e) {
             $result['errors'][] = ['row' => 1, 'message' => $e->getMessage()];
 
-            return $result;
+            return self::cap($result);
         } catch (OpenSpoutException|RuntimeException|\ValueError) {
             $result['errors'][] = ['row' => 1, 'message' => 'The file could not be read. Open it in Excel and save it again as .xlsx or .csv.'];
 
-            return $result;
+            return self::cap($result);
         }
 
         if ($rows->isEmpty()) {
             $result['errors'][] = ['row' => 1, 'message' => 'The file is empty.'];
 
-            return $result;
+            return self::cap($result);
         }
 
         $columns = $this->reader->mapHeader($rows->first(), self::HEADERS);
@@ -257,7 +257,7 @@ class AttendanceSpreadsheet
             $result['errors'][] = ['row' => 1, 'message' => 'Missing column(s): '.implode(', ', $missing).'. Download the template to see the expected headers, '
                 .'or upload a fingerprint machine log (one row per scan, with a PIN and a date/time column).'];
 
-            return $result;
+            return self::cap($result);
         }
 
         if (! $result['rows'] && ! $result['errors']) {

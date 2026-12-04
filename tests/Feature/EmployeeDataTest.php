@@ -283,12 +283,24 @@ class EmployeeDataTest extends TestCase
     {
         $batch = function (string $at) {
             $this->travelTo($at);
-            fake()->seed(2026);
-            app(Generator::class)->seed(2026);
 
-            return collect(range(1, 25))->map(fn () => collect(Employee::factory()->make(['department_id' => 1])->getAttributes())
-                ->only(['name', 'employment_status', 'join_date', 'birth_date', 'probation_end_date', 'contract_end_date', 'base_salary'])
-                ->all())->all();
+            // Faker draws from PHP's one global random stream (mt_rand). After a long run on
+            // PostgreSQL the two batches drifted apart mid-employee, and the drift moved when the
+            // code around it changed, which points at the garbage collector running a destructor
+            // that draws from the same stream. Cleaning up first and keeping the collector off
+            // while the batch is drawn made the failing order pass (review 8).
+            gc_collect_cycles();
+            gc_disable();
+            try {
+                fake()->seed(2026);
+                app(Generator::class)->seed(2026);
+
+                return collect(range(1, 25))->map(fn () => collect(Employee::factory()->make(['department_id' => 1])->getAttributes())
+                    ->only(['name', 'employment_status', 'join_date', 'birth_date', 'probation_end_date', 'contract_end_date', 'base_salary'])
+                    ->all())->all();
+            } finally {
+                gc_enable();
+            }
         };
 
         $first = $batch('2026-11-10 00:30');
