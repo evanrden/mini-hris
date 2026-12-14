@@ -24,7 +24,8 @@ a change of environment values, not of code.
 ### A Hugging Face Space and a Neon database (Docker Spaces now need a paid PRO account)
 
 Render asks some new accounts for a card to verify them, even for free services. This route
-needs no card anywhere, only two e-mail sign-ups:
+used to need no card, but since late 2026 Hugging Face only hosts Docker Spaces for PRO
+accounts. The steps still work on a PRO account:
 
 1. **Database:** sign up at [neon.com](https://neon.com), create a project in Singapore and copy
    the connection string (`postgresql://user:password@host/dbname?sslmode=require`).
