@@ -1,6 +1,6 @@
 {
     "$schema": "https://getcomposer.org/schema.json",
-    "name": "evanarden/mini-hris",
+    "name": "evanrden/mini-hris",
     "type": "project",
     "description": "Mini HRIS: employees, attendance and fingerprint-machine import for Indonesian companies (Laravel + Livewire portfolio project).",
     "keywords": [
@@ -49,6 +49,7 @@
     },
     "scripts": {
         "setup": [
+            "Composer\\Config::disableProcessTimeout",
             "composer install",
             "@php -r \"file_exists('.env') || copy('.env.example', '.env');\"",
             "@php artisan key:generate",
