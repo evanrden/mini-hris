@@ -19,7 +19,7 @@ use Tests\TestCase;
 
 /**
  * Review 7, batch F: the payroll must not run a query per payslip, nor render every person on
- * one page (mini-hris-notes/code-reviews/review7-data.md M2 and M3, review7-code.md L5).
+ * one page (found in the data review 7, items M2 and M3, and the code review 7, item L5).
  * The numbers below are head room, not targets: what matters is that they stay flat as people
  * are added.
  */

@@ -3,7 +3,7 @@
 *Research date: 10 Nov 2026. Sources: official product/feature/pricing pages, fetched via web_extract. Numbers in [n] point to the source list (§5).*
 *Legend: ✅ = stated on an official page · ◐ = only in a higher tier / add-on / partner product · ? = not found on the pages read (**unverified**, may still exist) · ✗ = the vendor says it isn't part of the product*
 
-**Products covered:** Mekari Talenta (which absorbed Sleekr), Gadjian, LinovHR, KantorKu HRIS (by Dealls), CATAPA, GreatDay HR, Hadirr, GajiHub, and DataOn **SunFish HR**, added as an extra local player because DataOn publishes palm-oil customer stories (Bumitama, Eagle High Plantations), which matters for First Resources–type employers.
+**Products covered:** Mekari Talenta (which absorbed Sleekr), Gadjian, LinovHR, KantorKu HRIS (by Dealls), CATAPA, GreatDay HR, Hadirr, GajiHub, and DataOn **SunFish HR**, added as an extra local player because DataOn publishes palm-oil customer stories (Bumitama, Eagle High Plantations), which matters for plantation groups.
 
 **Sleekr status:** Sleekr merged with Talenta under Mekari [32]. sleekr.co now shows a "Sleekr Blog powered by Mekari", and its HRIS page describes *Mekari Talenta* features [33]. You can treat Sleekr as discontinued and folded into Talenta.
 

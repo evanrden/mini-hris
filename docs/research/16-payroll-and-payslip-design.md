@@ -6,7 +6,7 @@ numbers were verified earlier in docs 02 and 12. Tags: **law** = the text says s
 DJP / BPJS / Kemnaker guidance; **practice** = what products and payroll staff do; **ours** = a
 choice made for this app.
 
-The law texts used are kept in `mini-hris-notes/law/`. These points were checked against them,
+The law texts (PMK, PP and UU) were read from local copies. These points were checked against them,
 not taken from the reports: PP 36/2021 Ps 17, 53, 54, 55, 61, 63-65; UU 27/2026 Ps 135, 149(3),
 150, 123(3); PMK 168/2023 Ps 9, 10, 15 and the Tuan B example; PP 68/2009 Ps 1(4) and 4;
 Permenaker 5/2021 Ps 45; BPJS Kesehatan Perdir 67/2021 (rounding).

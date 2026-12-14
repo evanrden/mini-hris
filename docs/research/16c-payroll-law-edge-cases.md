@@ -5,7 +5,7 @@ Researched 23 Nov 2026. Summary and design: `16-payroll-and-payslip-design.md`. 
 
 Tags: **[law]** = the regulation's own text. **[official]** = DJP / Kemnaker / BPJS guidance, an official template or an official tool. **[practice]** = common practice or practitioner opinion. "Not found" means I looked and found no rule.
 
-Local texts read (OCR, read-only): `C:/Users/LEGION/Documents/mini-hris-notes/law/` (pmk168.txt, pp36_2021.txt, pp35_2021.txt, uu27.txt). Downloaded and read: PP 44/2015, Perpres 82/2018, Permenaker 5/2021, Permenaker 6/2020, Perdir BPJS Kesehatan 67/2021, the Coretax BPMP/BPA1/BP21 converters (all saved in `payslip_research/pdf/` and `payslip_research/`). Quotes are cleaned of OCR noise. [n] = source list at the end.
+Local texts read (OCR, read-only): PMK 168/2023, PP 36/2021, PP 35/2021 and UU 27/2026. Downloaded and read: PP 44/2015, Perpres 82/2018, Permenaker 5/2021, Permenaker 6/2020, Perdir BPJS Kesehatan 67/2021, the Coretax BPMP/BPA1/BP21 converters. Quotes are cleaned of OCR noise. [n] = source list at the end.
 
 Already verified upstream and not repeated here: PTKP, TER A/B/C, the TER gross incl. employer JKK/JKM/Kes, December recalculation basics, BPJS rates and caps, DTP 2026, NIK as NPWP, UU 27/2026 validity.
 
@@ -292,13 +292,13 @@ Assumptions: private employer, JKK 0.24% (sangat rendah), Jakarta UMP 2026 = 5,7
 35. Keep effective-dated tables for: TER, the JP cap (March), the BPJS Kes cap and floor, PP 68 tiers, DTP, and the proration rules; the new UU 27 PPs are due by Oct 2027. [practice]
 
 ## Sources
-1. PMK 168/2023 (incl. Lampiran B examples Tuan B, C, D, E), local OCR `mini-hris-notes/law/pmk168.txt`; official: https://jdih.kemenkeu.go.id (PMK 168/PMK.03/2023)
-2. UU 27/2026 Pelindungan Ketenagakerjaan, local `uu27.txt`; https://peraturan.bpk.go.id/Download/425330/UU%20Nomor%2027%20Tahun%202026.pdf
+1. PMK 168/2023 (incl. Lampiran B examples Tuan B, C, D, E), local OCR copy; official: https://jdih.kemenkeu.go.id (PMK 168/PMK.03/2023)
+2. UU 27/2026 Pelindungan Ketenagakerjaan, local copy; https://peraturan.bpk.go.id/Download/425330/UU%20Nomor%2027%20Tahun%202026.pdf
 3. DJP Coretax "Template XML dan Converter Excel ke XML": https://www.pajak.go.id/id/reformdjp/coretax/template-xml-dan-converter-excel-ke-xml (BPMP v3, BPA1, BP21 v4 converters and XML samples, downloaded 23 Nov 2026)
 4. PP 68/2009 (tarif PPh 21 atas uang pesangon ...): https://jdih.kemnaker.go.id/asset/data_puu/PP_No_68_2009.pdf ; elucidation https://peraturan.go.id/files/pp68-2009pjl.pdf
 5. PMK 16/PMK.03/2010 Ps 2 (cumulative over 2 years), quoted on Ortax: https://ortax.org/forums/discussion/pph-pesangon-karyawan-yang-masih-bekerja ; DDTC: https://news.ddtc.co.id/literasi/kelas-pajak/1814459/pph-pasal-21-final-atas-pesangon-yang-dibayarkan-sekaligus ; https://news.ddtc.co.id/berita/nasional/1795077/pesangon-phk-dibayarkan-bertahap-pajaknya-bisa-bersifat-tidak-final
 6. DJP, "Meluruskan Narasi Kenaikan Pajak atas THR": https://www.pajak.go.id/id/artikel/meluruskan-narasi-kenaikan-pajak-atas-thr ; DDTC: https://news.ddtc.co.id/terima-thr-hitung-pajak-pakai-ter-tidak-dipisah-dengan-gaji-bulanan-1801557
-7. PP 36/2021 Pengupahan (Ps 9, 16, 17, 50-68), local `pp36_2021.txt`; https://peraturan.go.id/files3/pp-no-36-tahun-2021_asli.pdf
+7. PP 36/2021 Pengupahan (Ps 9, 16, 17, 50-68), local copy; https://peraturan.go.id/files3/pp-no-36-tahun-2021_asli.pdf
 8. DJP article (author's opinion), "Penghitungan TER: Mau Terima Gaji Utuh? Di-Gross Up Saja": https://pajak.go.id/id/artikel/penghitungan-ter-mau-terima-gaji-utuh-di-gross-saja
 9. PP 44/2015 JKK & JKM, Ps 19: https://peraturan.bpk.go.id/Download/28927/PP%20Nomor%2044%20Tahun%202015.pdf
 10. BPJS Ketenagakerjaan FAQ (PDS upah): https://faq-int.bpjsketenagakerjaan.go.id/
@@ -310,5 +310,5 @@ Assumptions: private employer, JKK 0.24% (sangat rendah), Jakarta UMP 2026 = 5,7
 16. Perdir BPJS Kesehatan 67/2021, Pedoman Pengelolaan Iuran (5% formula, half-up rounding, extra family members): https://peraturan.bpk.go.id/Download/347995/Perdir%20BPJS%20Nomor%2067%20Tahun%202021%20tentang%20Pedoman%20Pengelolan%20Iuran.pdf
 17. BPJS Kesehatan letter 2323/IV-01/1225 (29 Dec 2025), Jakarta 2026 minimum contribution 286,494 (secondary copy): https://www.scribd.com/document/982145926/2323-Pemberitahuan-Perhitungan-Batas-Paling-Bawah-Iuran-PPU-BU-Th
 18. DJP manual "Membuat Bukti Pemotongan PPh Pasal 21 Masa Pajak Terakhir bagi Instansi Pemerintah" (Jan 2026): https://pajak.go.id/sites/default/files/2026-01/Membuat%20Bukti%20Pemotongan%20PPh%20Pasal%2021%20Masa%20Pajak%20Terakhir%20bagi%20Instansi%20Pemerintah%20v20260105.pdf
-19. PP 35/2021 Ps 33 and Ps 40, local `pp35_2021.txt`
-20. Reference calculator: `C:/Users/LEGION/AppData/Local/hermes/skills/productivity/indonesian-payroll/scripts/payroll_id.py` (not modified)
+19. PP 35/2021 Ps 33 and Ps 40, local copy
+20. An independent payroll calculator script, used only as a cross-check of the numbers (not part of this repository)

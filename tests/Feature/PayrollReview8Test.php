@@ -20,7 +20,7 @@ use Tests\TestCase;
 
 /**
  * Review 8: what two reviewers found in the review-7 fix batches themselves
- * (mini-hris-notes/code-reviews/review8-code.md and review8-data.md).
+ * (found in the code and data reviews 8).
  */
 class PayrollReview8Test extends TestCase
 {

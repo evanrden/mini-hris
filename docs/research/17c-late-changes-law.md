@@ -3,7 +3,7 @@
 Checked 24 Nov 2026.
 
 Tags:
-- **[law]** = the regulation's own text, quoted from the local copies in `mini-hris-notes/law/` or from a primary PDF.
+- **[law]** = the regulation's own text, quoted from local copies of the law or from a primary PDF.
 - **[official]** = DJP or BPJS guidance, templates, FAQ pages or slides.
 - **[practice]** = practitioner sources (DDTC, Hukumonline, Talenta).
 - **Not found** = I searched and found no rule.
@@ -11,9 +11,9 @@ Tags:
 Quotes are cleaned of OCR noise. The English after "=" is my gloss. [n] refers to the source list at the end.
 
 Files read for this review:
-- Local: `pmk168.txt`, `pp36_2021.txt`, `pp35_2021.txt`, `pp68_2009.txt`, `uu27.txt`.
-- Newly saved: `law/kep102_2004.pdf/.txt` (Kepmenakertrans 102/2004).
-- Earlier downloads: `research/payslip/pdf/` (PP 44/2015, Perpres 82/2018, Perdir BPJS Kesehatan 67/2021, Permenaker 5/2021) and the Coretax converters `research/payslip/bpa1.xlsx` and `bp21.xlsx`.
+- Local copies: PMK 168/2023, PP 36/2021, PP 35/2021, PP 68/2009 and UU 27/2026.
+- Also saved locally: Kepmenakertrans 102/2004.
+- Earlier downloads: PP 44/2015, Perpres 82/2018, Perdir BPJS Kesehatan 67/2021, Permenaker 5/2021 and the Coretax BPA1 and BP21 converters.
 - Read without saving: PP 45/2015 (the local PDF from another session) and PP 46/2015 (the BPJS site copy).
 
 One correction to earlier notes: overpaid wages may be deducted without consent under PP 36 **Ps 63(4)**, not Ps 64. The skill file `wage-payment-rules.md` said Ps 64.
@@ -253,27 +253,27 @@ One correction to earlier notes: overpaid wages may be deducted without consent 
 - Whether the BPJS Kes "next month" bill also covers the join month.
 
 ## Sources
-1. PMK 168/2023 (local `law/pmk168.txt`): https://www.peraturan.go.id/files/permenkeu-no-168-tahun-2023.pdf
+1. PMK 168/2023 (local copy): https://www.peraturan.go.id/files/permenkeu-no-168-tahun-2023.pdf
 2. DDTC, "Pegawai Resign di Tahun Berjalan, Dibuatkan BPMP atau BPA1?" (5 Apr 2026, quoting Coretaxpedia and PER-11/PJ/2025) [practice quoting official]: https://news.ddtc.co.id/berita/nasional/1818490/pegawai-resign-di-tahun-berjalan-dibuatkan-bpmp-atau-bpa1
 3. DJP FAQ Coretax no. 80 (Telegram channel) [official]: https://t.me/s/FAQcoretax?after=993
 4. DDTC, "Kapan Bikin Bupot A1 bagi Pegawai yang Resign dalam Tahun Berjalan?" [practice]: https://news.ddtc.co.id/review/konsultasi-coretax/1813273/kapan-bikin-bupot-a1-bagi-pegawai-yang-resign-dalam-tahun-berjalan
 5. DDTC, "Penting bagi Perusahaan! Pastikan NIK Karyawan Terdaftar di Coretax" [practice quoting a KPP official]: https://news.ddtc.co.id/berita/nasional/1816929/penting-bagi-perusahaan-pastikan-nik-karyawan-terdaftar-di-coretax
 6. DJP BP21 Excel-to-XML converter v4 (local `research/payslip/bp21.xlsx`) [official]: https://pajak.go.id/sites/default/files/2025-04/BP21%20Excel%20to%20XML%20v.4.xlsx
 7. DJP e-Bupot 21/26 upload format (pre-Coretax) [official]: https://static.pajak.go.id/download/bupot21/FORMAT_UPLOAD_EBUPOT21.xlsx
-8. PP 68/2009 (local `law/pp68_2009.txt`).
-9. UU 27/2026 Ketenagakerjaan (local `law/uu27.txt`): https://peraturan.bpk.go.id/Download/425330/UU%20Nomor%2027%20Tahun%202026.pdf
-10. PP 36/2021 Pengupahan (local `law/pp36_2021.txt`): https://peraturan.go.id/files/pp36-2021bt.pdf
+8. PP 68/2009 (local copy).
+9. UU 27/2026 Ketenagakerjaan (local copy): https://peraturan.bpk.go.id/Download/425330/UU%20Nomor%2027%20Tahun%202026.pdf
+10. PP 36/2021 Pengupahan (local copy): https://peraturan.go.id/files/pp36-2021bt.pdf
 11. Hukumonline Klinik, "Gaji Salah Transfer, Haruskah Dikembalikan?" (quotes KUHPerdata Ps 1359-1360) [practice]: https://www.hukumonline.com/klinik/a/gaji-salah-transfer-haruskah-dikembalikan--lt4f43699f96187/
 12. DJP BPA1 Excel-to-XML converter (local `research/payslip/bpa1.xlsx`) [official]: https://pajak.go.id/sites/default/files/2024-12/BPA1%20Excel%20to%20XML.xlsx
 13. Coretaxpedia, "Bupot pegawai yang pindah tempat kerja" (17 Sep 2025) [official]: https://www.pajak.go.id/coretaxpedia/bupot-pegawai-yang-pindah-tempat-kerja
 14. Mekari Talenta help, "How to Manage Cut Off & Tax Settings" (local `research/payslip/raw/`) [practice]: https://help-center.talenta.co/hc/en-us/articles/11346410764825-How-to-Manage-Cut-Off-Tax-Settings
-15. PP 35/2021 (local `law/pp35_2021.txt`).
-16. Kepmenakertrans KEP.102/MEN/VI/2004 (local `law/kep102_2004.pdf/.txt`): https://jdih.kemnaker.go.id/asset/data_puu/peraturan_file_186.pdf
-17. PP 44/2015 (local `research/payslip/pdf/pp44.txt`).
+15. PP 35/2021 (local copy).
+16. Kepmenakertrans KEP.102/MEN/VI/2004 (local copy): https://jdih.kemnaker.go.id/asset/data_puu/peraturan_file_186.pdf
+17. PP 44/2015 (local copy).
 18. PP 46/2015 (BPJS TK copy): https://www.bpjsketenagakerjaan.go.id/assets/uploads/peraturan/15122015_104556_PP%2046%20Tahun%202015.pdf
-19. PP 45/2015 (local `law/pp45_2015.pdf`, from another session).
-20. Permenaker 5/2021 (local `research/payslip/pdf/pmn5p.txt`).
+19. PP 45/2015 (local copy).
+20. Permenaker 5/2021 (local copy).
 21. BPJS Ketenagakerjaan FAQ, items 8 and 14 [official]: https://faq-int.bpjsketenagakerjaan.go.id/
-22. Perpres 82/2018 (local `research/payslip/pdf/perpres82.txt`): https://peraturan.go.id/files/ps82-2018.pdf
-23. Perdir BPJS Kesehatan 67/2021 (local `research/payslip/pdf/perdir67.txt`): https://peraturan.bpk.go.id/Download/347995/Perdir%20BPJS%20Nomor%2067%20Tahun%202021%20tentang%20Pedoman%20Pengelolan%20Iuran.pdf
+22. Perpres 82/2018 (local copy): https://peraturan.go.id/files/ps82-2018.pdf
+23. Perdir BPJS Kesehatan 67/2021 (local copy): https://peraturan.bpk.go.id/Download/347995/Perdir%20BPJS%20Nomor%2067%20Tahun%202021%20tentang%20Pedoman%20Pengelolan%20Iuran.pdf
 24. DJP slides, "Membuat Bukti Pemotongan PPh Pasal 21 Masa Pajak Terakhir bagi Instansi Pemerintah" (Jan 2026) [official]: "BPA1/BPA2 - Bukti Pemotongan Tahunan: untuk masa pajak terakhir (Desember/Bulan Berhenti Bekerja)": https://www.pajak.go.id/sites/default/files/2026-01/Membuat%20Bukti%20Pemotongan%20PPh%20Pasal%2021%20Masa%20Pajak%20Terakhir%20bagi%20Instansi%20Pemerintah%20v20260105.pdf

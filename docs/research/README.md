@@ -1,12 +1,11 @@
 # What an Indonesian HRIS needs: research summary (Nov 2026)
 
-Three research reports sit in this folder. This page pulls them together and turns them into the build plan for Mini HRIS. Topic reports added later are listed below the table.
+Two research reports sit in this folder. This page pulls them together and turns them into the build plan for Mini HRIS. Topic reports added later are listed below the table.
 
 | File | Covers |
 |---|---|
 | `01-indonesian-hris-products.md` | 9 local HRIS products (Talenta, Gadjian, LinovHR, KantorKu, CATAPA, GreatDay, Hadirr, GajiHub, SunFish) compared module by module, with pricing |
 | `02-payroll-and-labour-rules-2026.md` | PPh 21 TER, BPJS, overtime, THR, leave, contracts, UMP 2026, UU PDP, with regulation numbers and a worked tax example |
-| `03-hris-developer-jobs-and-plantation-needs.md` | 16 HRIS developer job postings tagged by skill, plantation HR needs (BHL, premi, catu beras, multi-PT), interview questions |
 
 Later topic reports:
 - `05`: attendance modules and fingerprint data;
@@ -64,8 +63,6 @@ Common paid extras: liveness check and anti fake GPS, fingerprint machine integr
 
 From 16 HRIS developer postings: SQL (9), UAT and testing (8), PHP (7), API integration (7), **payroll knowledge, i.e. PPh 21 and BPJS (7)**, requirements gathering (7), enterprise HCM like SAP (5), reporting (5), Laravel (4).
 
-First Resources is building its own in-house HRIS on Laravel + Flutter and plans to add AI. Other palm-oil groups: Salim Ivomas uses .NET + SQL Server with a checkroll system, and Astra Agro uses Laravel/CodeIgniter + Oracle.
-
 Plantation HR differs from office HR:
 - About 70% of workers are **daily casual workers (BHL/KHL)**. Daily workers on 21+ days a month for 3+ months become permanent by law
 - **Harvest pay** per kg or per bunch (janjang), with a basic target (basis borong), premi above it and penalties
@@ -85,4 +82,4 @@ Plantation HR differs from office HR:
 | 6 | Plantation module (differentiator) | Daily workers (BHL) with the 21-day/3-month rule warning, harvest entry with basis borong and premi, catu beras, estates as sites |
 | 7 | Flutter ESS app | Clock-in, leave, overtime and payslips over the Laravel API |
 
-Milestone 6 is what will make the portfolio stand out to plantation companies like First Resources, Astra Agro or Sinar Mas.
+Milestone 6 is what sets it apart from the general-purpose HRIS products: plantation companies run daily workers, harvest pay and several PTs in one group.

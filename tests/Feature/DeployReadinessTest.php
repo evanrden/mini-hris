@@ -13,7 +13,7 @@ use Tests\TestCase;
 
 /**
  * Review 7, security batch G: what the app must get right once it is served behind a TLS proxy
- * (mini-hris-notes/code-reviews/review7-security.md B1 and M2).
+ * (found in the security review 7, items B1 and M2).
  */
 class DeployReadinessTest extends TestCase
 {

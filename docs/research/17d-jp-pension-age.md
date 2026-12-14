@@ -7,10 +7,10 @@ Tags:
 - **[official]** = a BPJS Ketenagakerjaan or Kemnaker page.
 - **[practice]** = an HRIS vendor page, news, or a blog.
 
-Local copies of the law (all in `C:/Users/LEGION/Documents/mini-hris-notes/law/`):
-- `pp45_2015.pdf` / `.txt`: PP 45/2015 from peraturan.bpk.go.id, converted with `/mingw64/bin/pdftotext -layout`.
-- `permenaker29_2015_bn.pdf` / `permenaker29_2015.txt`: Permenaker 29/2015, Berita Negara 2015 No. 1513, from peraturan.go.id. The BPJS copy is a scan with no text layer, so I saved it as `permenaker29_2015.pdf` but did not use it.
-- `uu27.txt`: UU 27/2026, which was already there.
+Local copies of the law:
+- PP 45/2015 from peraturan.bpk.go.id, converted to text with pdftotext.
+- Permenaker 29/2015, Berita Negara 2015 No. 1513, from peraturan.go.id. The BPJS copy is a scan with no text layer, so I did not use it.
+- UU 27/2026.
 
 **Short answer.** JP stops once the employee reaches the JP pension age. The pension age goes up by one year every three years (59 in 2025-2027, 60 in 2028-2030). In practice the last JP month is the month of the birthday on which the employee reaches that age. There is one exception: an employee who keeps working can choose to defer the benefit. JP contributions then continue, for at most 3 more years. JHT, JKK, JKM and BPJS Kesehatan have no pension-age stop. They continue as long as the person is employed.
 
@@ -203,7 +203,7 @@ BPJS FAQ [official][3]: "Usia maksimal pendaftaran program Jaminan Pensiun adala
 
 ## 5. Does UU 27/2026 change any of this?
 
-**No.** I searched `uu27.txt` for "pensiun" (16 hits) and for "jaminan sosial". The relevant articles [law][10]:
+**No.** I searched the UU 27/2026 text for "pensiun" (16 hits) and for "jaminan sosial". The relevant articles [law][10]:
 - **Pasal 155(2)-(4):** "Pemberi Kerja wajib mengikutsertakan Pekerja/Buruh yang dipekerjakan dalam program jaminan sosial sesuai dengan ketentuan peraturan perundang-undangan." The programmes listed include "e. jaminan pensiun". Ayat (4) adds: "dilaksanakan sesuai dengan ketentuan peraturan perundang-undangan."
   - Gloss: the employer must enrol its workers in social security, including JP, *according to the existing regulations*. So PP 45/2015 and Permenaker 29/2015 still govern the age rules.
 - **Pasal 229(c):** a worker "mencapai usia pensiun sesuai dengan Perjanjian Kerja, Peraturan Perusahaan, atau Perjanjian Kerja Bersama" (reaches the pension age set in the contract or company rules) is one reason the employment ends.
@@ -308,7 +308,7 @@ Born 1960 → PA month = birth month 2016. With the longest deferral, JP stops i
 
 ## Sources
 1. PP 45/2015, BPK PDF: https://peraturan.bpk.go.id/Download/28931/PP%20Nomor%2045%20Tahun%202015.pdf (detail page: https://peraturan.bpk.go.id/Details/5613/pp-no-45-tahun-2015). Local copy: `law/pp45_2015.txt`.
-2. Permenaker 29/2015 (BN 2015 No. 1513): https://peraturan.go.id/files/bn1513-2015.pdf. Local copy: `law/permenaker29_2015.txt`. BPJS scan: https://www.bpjsketenagakerjaan.go.id/assets/uploads/peraturan/29122015_135819_Permenaker%20Nomor%2029%20Tahun%202015.pdf
+2. Permenaker 29/2015 (BN 2015 No. 1513): https://peraturan.go.id/files/bn1513-2015.pdf. Local copy kept. BPJS scan: https://www.bpjsketenagakerjaan.go.id/assets/uploads/peraturan/29122015_135819_Permenaker%20Nomor%2029%20Tahun%202015.pdf
    - 2b. Status "Berlaku": https://jdih.kemnaker.go.id/peraturan/detail/1140/peraturan-menteri-nomor-29-tahun-2015
 3. BPJS Ketenagakerjaan FAQ: https://faq-int.bpjsketenagakerjaan.go.id/ and https://www.bpjsketenagakerjaan.go.id/search.html
 4. BPJS news, "Resmi! Usia Pensiun Pekerja Jadi 59 Tahun…": https://www.bpjsketenagakerjaan.go.id/berita/29274/Resmi!-Usia-Pensiun-Pekerja-Jadi-59-Tahun-untuk-Pencairan-JP-BPJS-Ketenagakerjaan
@@ -319,7 +319,7 @@ Born 1960 → PA month = birth month 2016. With the longest deferral, JP stops i
    - 8b. Perbup Kapuas 28/2023 with the wrong citation: https://peraturan.bpk.go.id/Download/380712/PERBUP%20NO.%2028%20THN%202023%20TTG%20PPOGRAM%20JAMINAN%20SOSIAL%20KETENAGAKERJAAN%20DI%20DAERAH.pdf
 9. Perpres 82/2018: https://www.peraturan.go.id/files/ps82-2018.pdf
    - 9b. Perpres 59/2024: https://ppid-dinkes.jakarta.go.id/upload/content/Perpres_Nomor_59_Tahun_2024.pdf
-10. UU 27/2026, local text: `C:/Users/LEGION/Documents/mini-hris-notes/law/uu27.txt` (Ps 155, 160, 229, 231, 247, 248).
+10. UU 27/2026, local text (Ps 155, 160, 229, 231, 247, 248).
 11. CATAPA help: https://help.catapa.com/articles/cara-mengatur-perhitungan-premi-jaminan-pensiun-pada-bulan-karyawan-mencapai-usia-pensiun-01a06c02-4958-74ad-b339-8f66ccfcac81
 12. Talenta, Employee Payroll Info: https://help-center.talenta.co/hc/id/articles/11159908928793-Bagaimana-Cara-Mengelola-Informasi-Payroll-Karyawan-Employee-Payroll-Info
 13. Talenta, ESS settings (Retirement Age): https://help-center.talenta.co/hc/id/articles/9657646377497-Bagaimana-Cara-Mengelola-Pengaturan-Tampilan-ESS-Karyawan

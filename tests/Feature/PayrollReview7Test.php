@@ -24,7 +24,7 @@ use Tests\TestCase;
 
 /**
  * Review 7, batch A: money bugs in the locked-month, settlement and tax-before code
- * (mini-hris-notes/code-reviews/review7-code.md, review7-data.md).
+ * (found in the code and data reviews 7).
  */
 class PayrollReview7Test extends TestCase
 {
