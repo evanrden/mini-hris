@@ -6,15 +6,13 @@ Mini HRIS is an HR system for Indonesian companies, built as a portfolio project
 Stack: Laravel 13, Livewire 4 and PostgreSQL (SQLite works for a quick try).
 Main features: attendance with fingerprint-machine import, leave and overtime under UU 27/2026, and payroll with PPh 21, BPJS and PDF payslips.
 
-An HR system for Indonesian companies, built with Laravel 13, Livewire 4 and PostgreSQL. It covers
-employee records, daily attendance, imports straight from fingerprint machines, the national
-holiday calendar, leave, overtime, the monthly attendance recap, and payroll with payslips.
-
 I built it as a portfolio project while applying for HRIS developer roles. The scope follows
 research into nine Indonesian HRIS products (Talenta, CATAPA, Gadjian, LinovHR and others) and
 the 2026 labour and tax rules. That research is in [`docs/research`](docs/research/README.md).
 
-![Dashboard](docs/screenshots/dashboard.png)
+![A 30-second tour with demo data: sign-in, dashboard, employees, monthly recap, leave, payroll and a payslip](docs/tour.gif)
+
+*A 30-second tour with demo data. There is no live demo: free hosting for an app like this needs a card or a paid plan.*
 
 ## What it does
 
