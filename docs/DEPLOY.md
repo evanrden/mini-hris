@@ -41,12 +41,19 @@ needs no card anywhere, only two e-mail sign-ups:
    deploy/huggingface/push-space.sh <your-hf-username>
    ```
 
-   The script pushes the code with the Space's own `README.md` (the YAML block Hugging Face
-   needs), and the Space builds the same `Dockerfile`.
+   The script pushes one commit of the current code with the Space's own `README.md` (the YAML
+   block Hugging Face needs) and without the screenshots and icons (Hugging Face refuses binary
+   files in a plain git push). The Space builds the same `Dockerfile`.
 
 A free Space sleeps after a long quiet spell and wakes on the next visit, and its disk is wiped
 on every restart, so uploaded sick-note letters do not survive — the rest of the data lives in
 Neon.
+
+**Simpler, for a demo only: no database account.** Skip step 1 and set `DB_CONNECTION=sqlite`
+instead of `pgsql` and `DB_URL`. The entrypoint then creates an empty SQLite file in
+`storage/` and seeds the demo company into it, so every restart starts from fresh demo data.
+Nothing typed into the demo survives a restart, which is what a public demo wants. This is how
+the live demo runs.
 
 ### Any other host, step by step
 

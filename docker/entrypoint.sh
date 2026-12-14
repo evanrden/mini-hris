@@ -3,6 +3,14 @@
 # Anything that fails here stops the container, so a broken deploy is visible at once.
 set -e
 
+# A demo without a database server: SQLite in a file that starts empty on every boot,
+# so the demo company is seeded fresh each time the container starts.
+if [ "$DB_CONNECTION" = "sqlite" ]; then
+    : "${DB_DATABASE:=/app/storage/database.sqlite}"
+    export DB_DATABASE
+    touch "$DB_DATABASE"
+fi
+
 php artisan config:cache
 php artisan route:cache
 php artisan view:cache
