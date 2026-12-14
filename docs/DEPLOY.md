@@ -21,7 +21,7 @@ after a quiet spell takes about a minute, and a free database expires 30 days af
 created. For a demo link on a CV that is usually fine; moving to a paid plan, Railway or Fly is
 a change of environment values, not of code.
 
-### No card at all: a Hugging Face Space and a Neon database
+### A Hugging Face Space and a Neon database (Docker Spaces now need a paid PRO account)
 
 Render asks some new accounts for a card to verify them, even for free services. This route
 needs no card anywhere, only two e-mail sign-ups:
@@ -52,8 +52,7 @@ Neon.
 **Simpler, for a demo only: no database account.** Skip step 1 and set `DB_CONNECTION=sqlite`
 instead of `pgsql` and `DB_URL`. The entrypoint then creates an empty SQLite file in
 `storage/` and seeds the demo company into it, so every restart starts from fresh demo data.
-Nothing typed into the demo survives a restart, which is what a public demo wants. This is how
-the live demo runs.
+Nothing typed into the demo survives a restart, which is what a public demo wants.
 
 ### Any other host, step by step
 
